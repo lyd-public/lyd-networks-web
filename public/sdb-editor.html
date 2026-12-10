@@ -104,6 +104,9 @@ td.text-col ruby rt { font-size: 9px; }
 .field-input:focus { outline: none; border-color: #e94560; }
 textarea.field-input { resize: vertical; min-height: 100px; font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif; line-height: 1.5; font-size: 14px; }
 textarea.field-input.ital { font-style: italic; }
+/* v2.15: the add dialog's text box must always take its own space (it did not show on one Windows PC) */
+.modal .mbody { min-height: 0; }
+.modal textarea.add-text { display: block !important; visibility: visible !important; opacity: 1 !important; width: 100% !important; height: 96px !important; min-height: 96px !important; flex: none !important; }
 .tc-hint { font-size: 11px; color: #1abc9c; margin-top: 4px; font-family: monospace; }
 .tc-hint.err { color: #e94560; }
 .edit-actions { padding: 12px 16px; border-top: 1px solid #0f3460; display: flex; gap: 6px; flex-wrap: wrap; }
@@ -126,6 +129,7 @@ textarea.field-input.ital { font-style: italic; }
 .info-box { font-size: 11px; color: #9aa; background: #0f1b2d; border: 1px solid #1a2744; border-radius: 4px; padding: 8px 10px; margin-bottom: 12px; line-height: 1.6; }
 .info-box b { color: #a0c4ff; font-weight: 500; }
 .add-status { font-size: 12px; color: #a0c4ff; background: #0a1a2e; border: 1px solid #2980b9; border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; line-height: 1.6; }
+.add-status.need { color: #f7c948; border-color: #e67e22; background: #2a1a05; }
 .del-status { font-size: 12px; color: #e94560; background: #2a0a0a; border: 1px solid #c0392b; border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
 .blank-status { font-size: 12px; color: #e67e22; background: #2a1500; border: 1px solid #e67e22; border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; }
 .modal-bg { position: fixed; inset: 0; background: #0009; z-index: 1000; display: flex; align-items: center; justify-content: center; }
@@ -140,7 +144,7 @@ textarea.field-input.ital { font-style: italic; }
 <body>
 
 <div class="header">
-  <h1>⬡ SDB EDITOR</h1><span class="ver">v2.13 · Jet 구조 기반 저장 · DF 지원 · 엑셀 · 번인 · 자막 추가 · 斜体·세로 편집</span>
+  <h1>⬡ SDB EDITOR</h1><span class="ver">v2.15 · Jet 구조 기반 저장 · DF 지원 · 엑셀 · 번인 · 자막 추가 · 斜体·세로 편집 · SRT→SDB</span>
   <span class="header-info" id="file-info">파일을 열어주세요</span>
   <select class="sel" id="fps-select" title="SRT 내보내기용 실제 프레임레이트">
     <option value="23.976">23.976 fps</option>
@@ -164,6 +168,7 @@ textarea.field-input.ital { font-style: italic; }
   <button class="btn btn-secondary" id="btn-export-xlsx" disabled title="자막 목록을 엑셀(.xlsx)로 저장 — 이탤릭·루비(ふりがな)·세로자막 표시">📊 엑셀 내보내기</button>
   <button class="btn btn-secondary" id="btn-burn" disabled title="자막을 투명 PNG로 그리고 프리미어 XML로 배치 (번인용)">🎬 번인용 내보내기</button>
   <button class="btn btn-secondary" id="btn-cap" title="Lambda字幕 .cap 파일을 SDB로 변환">📥 CAP → SDB</button>
+  <button class="btn btn-secondary" id="btn-srt" title="SRT 파일을 SDB로 변환 — SRT 1개(겹치는 자막은 자동으로 트랙 B) 또는 A·B 따로 된 SRT 2개">📥 SRT → SDB</button>
   <div class="toolbar-sep"></div>
   <button class="btn btn-secondary" id="btn-prev" disabled>◀ 이전</button>
   <button class="btn btn-secondary" id="btn-next" disabled>▶ 다음</button>
@@ -184,7 +189,7 @@ textarea.field-input.ital { font-style: italic; }
   <div class="drop-zone" id="drop-zone">
     <div class="drop-icon">🎬</div>
     <h2>SDB 파일을 드래그하거나 선택하세요</h2>
-    <p>자막 편집 · 추가 · 삭제 · SDB / SRT / 엑셀 저장 · 번인용 PNG</p>
+    <p>자막 편집 · 추가 · 삭제 · SDB / SRT / 엑셀 저장 · 번인용 PNG · CAP/SRT → SDB 변환</p>
     <label class="drop-btn" for="file-input">📂 파일 선택</label>
   </div>
 </div>
@@ -1106,6 +1111,9 @@ function convertHtmlTags(lines, no, warnings) {
   return { lines: out, whole, had };
 }
 
+// opts.fps: 24 | 30 (frame base of the CAP timecodes; guessed when omitted)
+// opts.trackOf (v2.14, used by the SRT converter): record → 0 (A) | 1 (B). When given, the CAP number
+// rules (3000s, two interleaved sequences, "more subtitles = A") are not used.
 function capToSdb(capText, templateBytes, opts = {}) {
   const cap = parseCap(capText);
   // frame base: 24 unless a frame number ≥ 24 appears (then 30)
@@ -1128,7 +1136,8 @@ function capToSdb(capText, templateBytes, opts = {}) {
     const body = r.lines.join('\n'), attrs = r.attrs.filter(a => a !== '＠継続');
     const sig = attrs.slice().sort().join('');
     let track;
-    if (uses3000) track = n >= 3000 ? 1 : 0;
+    if (opts.trackOf) track = opts.trackOf(r) ? 1 : 0;
+    else if (uses3000) track = n >= 3000 ? 1 : 0;
     else if (open[0] && open[0].no === r.no && open[0].body === body) track = 0;
     else if (open[1] && open[1].no === r.no && open[1].body === body) track = 1;
     else {
@@ -1161,7 +1170,7 @@ function capToSdb(capText, templateBytes, opts = {}) {
   // starts before the dialogue (e.g. a credit card at 0:31), dialogue lands on B. Rule (v2.5): the
   // sequence with more subtitles is track A. Checked on COFFEE ep05 (swapped) / ep06 (unchanged) vs. CANVAS ep01.
   let trackSwapped = false;
-  if (!uses3000) {
+  if (!uses3000 && !opts.trackOf) {
     const nB = subs.filter(s => s.track).length, nA = subs.length - nB;
     if (nB > nA) { for (const s of subs) s.track = 1 - s.track; trackSwapped = true; }
   }
@@ -1289,6 +1298,189 @@ function insertRaw(db, t, raws, bools, base, keyVals) {
 }
 const api = { capToSdb };
 if (isNode) module.exports = api; else root.CapConv = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// srtconv.js (v2.14) — SubRip (.srt) → CANVAS SDB.
+// The SRT is turned into Lambda CAP text and goes through capToSdb, so the SDB writing path
+// (template, Track/Format rows, indexes, self check) is the one already verified for CAP.
+//  • times: SRT ms → frame at the template's real rate (23.976 / 29.97), rounded. This is the exact
+//    inverse of the editor's SRT export, so SDB → SRT → SDB keeps every frame.
+//  • SRT In/Out = CANVAS display In / Out (Out = first frame without the subtitle), as in the export.
+//  • tracks: one SRT → subtitles that overlap others go to B (the largest non-overlapping set stays A);
+//    or A and B given as two files.
+//  • <i> → 斜体 (whole / partial, CAP rules); ASS {\i1}{\i0} → <i>; other {\…} tags removed.
+(function (root) {
+'use strict';
+const isNode = typeof module !== 'undefined' && module.exports;
+const { SDB, SDBError } = isNode ? require('./sdbcore.js') : root.SDBCore;
+const { capToSdb } = isNode ? require('./capconv.js') : root.CapConv;
+
+const TIME = /(\d{1,3}):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{1,2}):(\d{1,2})[,.](\d{1,3})/;
+const ms = (h, m, s, f) => ((+h * 60 + +m) * 60 + +s) * 1000 + Math.round(+('0.' + f) * 1000);
+
+// text file bytes → string (UTF-8 / UTF-16 with BOM / Shift_JIS)
+function decodeSubtitleBytes(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b[0] === 0xFF && b[1] === 0xFE) return { text: new TextDecoder('utf-16le').decode(b.subarray(2)), enc: 'UTF-16LE' };
+  if (b[0] === 0xFE && b[1] === 0xFF) return { text: new TextDecoder('utf-16be').decode(b.subarray(2)), enc: 'UTF-16BE' };
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(b).replace(/^\uFEFF/, ''), enc: 'UTF-8' }; }
+  catch (e) { return { text: new TextDecoder('shift_jis').decode(b), enc: 'Shift_JIS' }; }
+}
+
+// → { items: [{no, inMs, outMs, lines, line}], warnings, notes }
+function parseSrt(text, label = '') {
+  const L = String(text).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  const items = [], warnings = [], notes = {};
+  const note = k => { notes[k] = (notes[k] || 0) + 1; };
+  const pre = label ? label + ' ' : '';
+  const isNum = s => /^\s*\d+\s*$/.test(s);
+  for (let i = 0; i < L.length; i++) {
+    const m = L[i].match(TIME);
+    if (!m) continue;
+    const no = i > 0 && isNum(L[i - 1]) ? L[i - 1].trim() : null;
+    const lines = [];
+    let j = i + 1;
+    for (; j < L.length; j++) {
+      if (!L[j].trim()) break;
+      if (TIME.test(L[j])) { if (lines.length && isNum(lines[lines.length - 1])) lines.pop(); break; }
+      if (isNum(L[j]) && j + 1 < L.length && TIME.test(L[j + 1])) break;
+      lines.push(L[j]);
+    }
+    const inMs = ms(m[1], m[2], m[3], m[4]), outMs = ms(m[5], m[6], m[7], m[8]);
+    let body = lines.map(l => l.replace(/\s+$/, '')).join('\n');
+    // ASS override tags: {\i1}…{\i0} → <i>…</i>; anything else ({\an8}, {\pos(…)} …) is removed
+    body = body.replace(/\{\\i1\}/g, '<i>').replace(/\{\\i0?\}/g, '</i>');
+    body = body.replace(/\{\\[^}]*\}/g, t => { note(/\\an\d/.test(t) ? '위치 태그 ' + t.match(/\\an\d/)[0] : 'ASS 태그'); return ''; });
+    body = body.replace(/\t/g, ' ');
+    const out = body.split('\n');
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    while (out.length && !out[0].trim()) out.shift();
+    if (!out.length || !out.join('').replace(/<\/?[a-zA-Z][^>]*>/g, '').trim()) { warnings.push(`${pre}${i + 1}행: 번호 ${no ?? '?'}의 텍스트가 비어 있어 건너뜀`); i = j - 1; continue; }
+    if (outMs <= inMs) warnings.push(`${pre}번호 ${no ?? '?'}: Out이 In보다 앞이거나 같습니다 (${L[i].trim()})`);
+    if (out.some(l => /^＠[^［]*$/.test(l.trim()) || /＿/.test(l))) warnings.push(`${pre}번호 ${no ?? '?'}: 「＠」「＿」 글자는 CAP 태그로 읽힐 수 있습니다. 변환 후 텍스트를 확인하세요`);
+    items.push({ no, inMs, outMs, lines: out, line: i + 1 });
+    i = j - 1;
+  }
+  if (!items.length) throw new SDBError(`${pre}SRT 자막을 하나도 찾지 못했습니다. 「00:00:01,000 --> 00:00:02,000」 형식의 시간 줄이 있는지 확인하세요.`);
+  return { items, warnings, notes };
+}
+
+// frame setting of the template SDB (Globals iFrameType / bDropFrame, TimeCodes iBaseFrames)
+function frameSetting(templateBytes, fallbackFps) {
+  const db = new SDB(templateBytes);
+  const gT = db.tables.find(x => x.colByName.iFrameType), gRow = gT && db.liveRows(gT)[0];
+  const g = gRow ? db.decodeRow(gT, gRow.bytes).vals : {};
+  const tT = db.tables.find(x => x.colByName.iBaseFrames), tRow = tT && db.liveRows(tT)[0];
+  const baseFrames = tRow ? (db.decodeRow(tT, tRow.bytes).vals.iBaseFrames || 0) : 0;
+  let k = { 5: '23.976', 0: '29.97' }[g.iFrameType], guessed = false;
+  if (!k) { k = fallbackFps || '23.976'; guessed = true; }
+  const rate = { '23.976': 24000 / 1001, '24': 24, '29.97': 30000 / 1001, '30': 30 }[k];
+  const base = Math.round(rate), df = k === '29.97' && !!g.bDropFrame;
+  return { key: k, rate, base, df, baseFrames, guessed, label: df ? '29.97 드롭프레임' : `${k} 논드롭` };
+}
+const p2 = n => String(n).padStart(2, '0');
+// real frame count → HHMMSSFF label (CANVAS display TC)
+function frameLabel(f, fs) {
+  let n = f;
+  if (fs.df) { const d = Math.floor(f / 17982), m = f % 17982; n = f + 18 * d + (m > 1 ? 2 * Math.floor((m - 2) / 1798) : 0); }
+  const b = fs.base, s = Math.floor(n / b);
+  return p2(Math.floor(s / 3600)) + p2(Math.floor(s / 60) % 60) + p2(s % 60) + p2(n % b);
+}
+const toFrame = (msv, fs) => Math.round(msv * fs.rate / 1000);
+
+// Track split for one SRT: the largest set of mutually non-overlapping subtitles stays A, the rest → B.
+// Among sets of the same size the one with the longer total display time wins (a short sign shown during
+// a dialogue line goes to B, the line stays A). Weighted interval scheduling (DP).
+// Overlaps of ≤ tol frames are treated as timing slop (same track, reported).
+function splitTracks(subs, tol) {
+  const n = subs.length;
+  const ord = subs.map((s, k) => k).sort((a, b) => subs[a].outF - subs[b].outF || subs[a].inF - subs[b].inF || a - b);
+  const outs = ord.map(k => subs[k].outF);
+  const BIG = 1e9;                                   // count first, duration second
+  const w = ord.map(k => BIG + (subs[k].outF - subs[k].inF));
+  const prev = ord.map((k, j) => {                   // last i < j with out_i ≤ in_j + tol
+    let lo = 0, hi = j - 1, ans = -1; const lim = subs[k].inF + tol;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (outs[m] <= lim) { ans = m; lo = m + 1; } else hi = m - 1; }
+    return ans;
+  });
+  const best = new Float64Array(n + 1);              // best[j+1] = best total using items 0..j
+  for (let j = 0; j < n; j++) best[j + 1] = Math.max(best[j], w[j] + best[prev[j] + 1]);
+  subs.forEach(s => { s.track = 1; });
+  for (let j = n - 1; j >= 0;) {
+    if (w[j] + best[prev[j] + 1] >= best[j]) { subs[ord[j]].track = 0; j = prev[j]; } else j--;
+  }
+}
+function overlapsIn(subs, track, tol) {   // [{a, b, f}] consecutive overlaps within a track (f = overlapped frames)
+  const list = subs.filter(s => s.track === track).sort((a, b) => a.inF - b.inF || a.outF - b.outF);
+  const out = []; let open = null;
+  for (const s of list) {
+    if (open && s.inF < open.outF) out.push({ a: open, b: s, f: open.outF - s.inF, small: open.outF - s.inF <= tol });
+    if (!open || s.outF > open.outF) open = s;
+  }
+  return out;
+}
+
+/**
+ * files: { a: text, b?: text }  (b = separate track-B SRT)
+ * opts: { split: 'auto' | 'allA', tol: frames (default 2), fps: fallback key when the template has no frame type }
+ */
+function srtToSdb(files, templateBytes, opts = {}) {
+  const fs = frameSetting(templateBytes, opts.fps);
+  const tol = opts.tol ?? 2;
+  const two = !!files.b;
+  const pa = parseSrt(files.a, two ? '[A]' : ''), pb = two ? parseSrt(files.b, '[B]') : null;
+  const warnings = [...pa.warnings, ...(pb ? pb.warnings : [])], notes = { ...pa.notes };
+  if (pb) for (const [k, v] of Object.entries(pb.notes)) notes[k] = (notes[k] || 0) + v;
+  const mk = (it, src) => ({ ...it, src, inF: toFrame(it.inMs, fs), outF: toFrame(it.outMs, fs) });
+  const subs = [...pa.items.map(it => mk(it, 0)), ...(pb ? pb.items.map(it => mk(it, 1)) : [])];
+  for (const s of subs) if (s.outF <= s.inF) { s.outF = s.inF + 1; warnings.push(`번호 ${s.no ?? '?'}: 표시 시간이 1프레임보다 짧아 1프레임으로 넣었습니다`); }
+  const mode = two ? 'files' : opts.split === 'allA' ? 'allA' : 'auto';
+  if (mode === 'files') subs.forEach(s => { s.track = s.src; });
+  else if (mode === 'allA') subs.forEach(s => { s.track = 0; });
+  else splitTracks(subs, tol);
+  // numbers: keep the SRT numbers of a track when they are unique and rise with time; otherwise 1, 2, 3 …
+  // (auto split: a track that lost or received subtitles is always renumbered)
+  const numbering = {};
+  for (const tr of [0, 1]) {
+    const list = subs.filter(s => s.track === tr).sort((a, b) => a.inF - b.inF || a.outF - b.outF);
+    const nums = list.map(s => s.no === null ? NaN : +s.no);
+    const ok = nums.every((n, k) => Number.isFinite(n) && (k === 0 || n > nums[k - 1]));
+    const moved = mode === 'auto' && subs.some(s => s.track === 1);
+    const keep = ok && !moved;
+    list.forEach((s, k) => { s.num = keep ? String(nums[k]) : String(k + 1); });
+    numbering[tr] = list.length ? (keep ? 'keep' : 'renumber') : null;
+  }
+  // overlaps that stay inside one track
+  const over = { 0: overlapsIn(subs, 0, tol), 1: overlapsIn(subs, 1, tol) };
+  for (const tr of [0, 1]) {
+    const big = over[tr].filter(o => !o.small), small = over[tr].filter(o => o.small);
+    const T = tr ? 'B' : 'A';
+    if (big.length) warnings.push(`트랙 ${T}에서 시간이 겹치는 자막 ${big.length}쌍: ` + big.slice(0, 8).map(o => `${o.a.num}↔${o.b.num}`).join(', ') + (big.length > 8 ? ' …' : '') + (mode === 'auto' && tr === 1 ? ' (3개 이상이 동시에 나오는 구간)' : ''));
+    if (small.length) notes[`트랙 ${T} ${tol}프레임 이하 겹침 (같은 트랙 유지)`] = small.length;
+  }
+  const minIn = Math.min(...subs.map(s => s.inF));
+  if (minIn < fs.baseFrames - 1) warnings.push(`첫 자막이 ${frameLabel(minIn, fs)}에 시작해 저장 프레임이 음수가 됩니다(iBaseFrames ${fs.baseFrames}). CANVAS에서 첫 자막을 확인하세요.`);
+  if (fs.guessed) warnings.unshift(`서식 기준 SDB의 프레임 설정을 알 수 없어 ${fs.key} fps로 계산했습니다.`);
+  // → Lambda CAP text (header DF0/DF1, one record per subtitle; <i> is handled by the CAP converter)
+  const ordered = subs.slice().sort((a, b) => a.inF - b.inF || a.track - b.track);
+  const capLines = [`Lambda字幕V4\t${fs.df ? 'DF1' : 'DF0'}\t`], trackAt = new Map();
+  for (const s of ordered) {
+    trackAt.set(capLines.length + 1, s.track);       // parseCap line numbers are 1-based
+    capLines.push(`${s.num}\t${frameLabel(s.inF, fs)}/${frameLabel(s.outF, fs)}\t${s.lines[0]}`);
+    for (const l of s.lines.slice(1)) capLines.push(`\t\t\t\t${l}`);
+  }
+  const res = capToSdb(capLines.join('\r\n'), templateBytes, { fps: fs.base, trackOf: r => trackAt.get(r.line) });
+  res.warnings = [...warnings, ...res.warnings];
+  res.notes = { ...notes, ...res.notes };
+  res.srt = {
+    mode, fs, tol, numbering, encA: opts.encA, encB: opts.encB,
+    moved: mode === 'auto' ? ordered.filter(s => s.track === 1).map(s => ({ num: s.num, srtNo: s.no, inF: s.inF, outF: s.outF, text: s.lines.join(' / ') })) : [],
+    counts: { a: pa.items.length, b: pb ? pb.items.length : 0 },
+  };
+  return res;
+}
+const api = { srtToSdb, parseSrt, decodeSubtitleBytes, frameLabel, splitTracks };
+if (isNode) module.exports = api; else root.SrtConv = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // xlsx.js — minimal .xlsx writer (no library, works offline)
@@ -1829,13 +2021,13 @@ function loadBuffer(name, buf, opts = {}) {
     let entries;
     try { entries = parseFile(buf); }
     catch (err) { notify('열 수 없는 파일입니다: ' + err.message, 'err'); console.error(err); return; }
-    state.filename = name; state.converted = !!opts.converted;
+    state.filename = name; state.converted = !!opts.converted; state.convertedFrom = opts.converted ? (opts.from || 'CAP') : '';
     state.rawData = buf; state.entries = entries;
     state.modified = {}; state.blanked = new Set(); state.deleted = new Set(); state.selected = -1; state.selectedSet = new Set();
     state.nextId = Math.max(0, ...entries.map(e => e.iID)) + 1;
     state.orientVals = fileOrientValues();
     if (!entries.length) notify('자막이 0개인 파일입니다', 'warn');
-    document.getElementById('file-info').textContent = `${name} | ${entries.length}개 자막${state.converted ? ' (CAP 변환본 · 미저장)' : ''}`;
+    document.getElementById('file-info').textContent = `${name} | ${entries.length}개 자막${state.converted ? ` (${state.convertedFrom} 변환본 · 미저장)` : ''}`;
     ['btn-save', 'btn-export-srt', 'btn-export-xlsx', 'btn-burn', 'btn-prev', 'btn-next', 'btn-sel-all', 'btn-restore-all'].forEach(id => document.getElementById(id).disabled = false);
     document.getElementById('search-input').disabled = false; document.getElementById('view-filter').disabled = false; document.getElementById('btn-globals').disabled = !state.globals;
     buildLayout();
@@ -1946,9 +2138,9 @@ function openAddDialog() {
       <div><div class="field-label">In</div><input id="ad-in" class="field-input" value="${inTC(s0.a)}"></div>
       <div><div class="field-label">Out</div><input id="ad-out" class="field-input" value="${outTC(s0.b)}"></div>
     </div>
-    <div class="field-group" style="margin-top:10px"><div class="field-label">자막 텍스트</div>
-      <textarea id="ad-text" class="field-input" rows="3" placeholder="줄바꿈은 Enter"></textarea></div>
-    <label style="display:block;margin:-4px 0 8px"><input type="checkbox" id="ad-ital"> 斜体 (자막 전체)</label>
+    <div class="field-group" style="margin-top:10px"><div class="field-label">자막 텍스트 <span style="text-transform:none;color:#666">(비워 두고 추가하면 오른쪽 편집 패널에서 입력할 수 있습니다)</span></div>
+      <textarea id="ad-text" class="field-input add-text" rows="3" placeholder="줄바꿈은 Enter" style="display:block;height:96px;min-height:96px"></textarea></div>
+    <label style="display:block;margin:4px 0 8px"><input type="checkbox" id="ad-ital"> 斜体 (자막 전체)</label>
     <div id="ad-info" class="info-box" style="margin-bottom:0"></div>
     <p class="hint" style="margin-top:8px">기존 자막 번호는 바뀌지 않고, 새 자막에만 소수 번호가 붙습니다. 루비는 추가한 뒤 오른쪽 「ルビ 편집」에서 달 수 있습니다. 실제 파일에는 「SDB 저장」을 할 때 들어갑니다.</p>
   </div><div class="mfoot"><button class="btn btn-secondary" id="ad-cancel">취소</button><button class="btn btn-add" id="ad-go">＋ 추가</button></div></div>`;
@@ -1974,18 +2166,23 @@ function openAddDialog() {
   $('#ad-cancel').onclick = () => bg.remove();
   $('#ad-go').onclick = () => {
     const r = info(); if (!r) { notify('타임코드를 확인하세요', 'err'); return; }
-    const text = $('#ad-text').value.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-    if (!text.trim()) { notify('자막 텍스트를 입력하세요', 'err'); return; }
+    // v2.15: the text may be left empty here — it is typed in the right-hand panel instead
+    // (on one PC the dialog's text box was not drawn, which made adding impossible)
+    const ta = $('#ad-text'), text = (ta ? ta.value : '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+    const empty = !text.trim();
     const italic = $('#ad-ital').checked, ov = { '縦右': sideRaw('右'), '縦左': sideRaw('左') }[$('#ad-orient').value] || 0, oc = [null, ov];
-    const e = { iID: state.nextId++, isNew: true, track: r.track, num: r.num, inFrame: r.a, outFrame: r.b, text, comment: '',
-      italic, italics: italic ? [{ from: 0, to: text.length - 1 }] : [], tcys: [], dots: [], ruby: false, rubies: [],
+    const e = { iID: state.nextId++, isNew: true, track: r.track, num: r.num, inFrame: r.a, outFrame: r.b, text: empty ? '' : text, comment: '',
+      italic, italics: italic && !empty ? [{ from: 0, to: text.length - 1 }] : [], tcys: [], dots: [], ruby: false, rubies: [],
       orient: decodeOrientation(oc[1], 0, 0), posX: 0, posY: 0, fmtKinds: [], formats: italic ? 1 : 0 };
     state.entries.push(e);
     bg.remove();
     selectEntry(state.entries.length - 1); scrollToSel(); updateToolbarButtons();
-    notify(`番号 ${r.num} 추가 (저장하면 파일에 들어갑니다)`);
+    if (empty) {
+      notify(`番号 ${r.num} 추가 — 오른쪽 「자막 텍스트」에 입력하고 「✓ 적용」을 누르세요`, 'warn');
+      setTimeout(() => { const et = document.getElementById('et'); if (et) { et.focus(); et.scrollIntoView({ block: 'center' }); } }, 0);
+    } else notify(`番号 ${r.num} 추가 (저장하면 파일에 들어갑니다)`);
   };
-  setTimeout(() => $('#ad-text').focus(), 0);
+  setTimeout(() => { const ta = $('#ad-text'); if (ta) ta.focus(); }, 0);
 }
 
 // ── VIEW ─────────────────────────────────────────────────────────────────────
@@ -2019,7 +2216,9 @@ function renderTable() {
       + (o.custom ? `<span class="pos-badge" title="座標 ${e.posX}, ${e.posY}">座標</span>` : '')
       + (ik === 'whole' ? '<span class="fmt-badge" title="斜体 (전체)">斜</span>' : ik === 'part' ? '<span class="fmt-badge" title="斜体 (일부 글자)">斜一部</span>' : '') + (e.ruby ? '<span class="fmt-badge" title="ルビ">ルビ</span>' : '')
       + e.fmtKinds.map(k => `<span class="fmt-badge">${FORMAT_NAMES[k].replace('(추정)', '')}</span>`).join('');
-    const preview = isDel ? '<em style="color:#555">— 삭제됨 —</em>' : isBlank ? '<em style="color:#666">— 비워짐 —</em>' : fmt + rubyHTML(eff.text, rubiesFor(i, eff.text), ' ↵ ', its);
+    const preview = isDel ? '<em style="color:#555">— 삭제됨 —</em>' : isBlank ? '<em style="color:#666">— 비워짐 —</em>'
+      : e.isNew && !eff.text.trim() ? fmt + '<em style="color:#f7c948">— 텍스트를 입력하세요 (오른쪽 「자막 텍스트」) —</em>'
+      : fmt + rubyHTML(eff.text, rubiesFor(i, eff.text), ' ↵ ', its);
     return `<tr data-idx="${i}" class="${cls}">
       <td class="chk-col"><input type="checkbox" data-idx="${i}" ${isSel ? 'checked' : ''}></td>
       <td class="id-col">${badge}${esc(e.num)}</td>
@@ -2043,9 +2242,11 @@ function renderEditPanel() {
   const its0 = isDel || isBlank ? [] : italicsFor(idx, eff.text), ik0 = italKind(its0, eff.text);
   const fileIk = italKind(e.italics, e.text);
   const or0 = orientKind(orientOf(idx));
+  const needText = e.isNew && !isDel && !eff.text.trim();
   head.innerHTML = `番号 ${esc(e.num)} · ${e.track === 0 ? 'A' : 'B'} ` + (isDel ? '<span style="color:#e94560;font-size:11px">🗑 삭제 예정</span>' : isBlank ? '<span style="color:#e67e22;font-size:11px">⬜ 비움 예정</span>' : e.isNew ? '<span class="add-badge">추가</span>' : isMod ? '<span class="mod-badge">수정됨</span>' : '');
   const status = isDel ? (e.isNew ? '<div class="del-status">🗑 추가를 취소했습니다. 저장 파일에 들어가지 않습니다.</div>' : '<div class="del-status">🗑 저장 시 이 자막 행과 서식(이탤릭/루비) 행이 삭제되고 인덱스도 함께 정리됩니다.</div>')
     : isBlank ? '<div class="blank-status">⬜ 저장 시 텍스트만 비우고 타임코드 슬롯은 유지합니다. (서식 행은 삭제)</div>'
+    : needText ? `<div class="add-status need">＋ <b>새로 추가한 자막 · 텍스트 입력 필요</b><br>아래 「자막 텍스트」에 대사를 입력하고 「✓ 적용」을 누르세요. 텍스트가 비어 있으면 저장할 수 없습니다.<br>번호 ${esc(e.num)} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${e.orient.label || '기본 위치'}</div>`
     : e.isNew ? `<div class="add-status">＋ <b>새로 추가한 자막</b> — 「SDB 저장」을 할 때 행을 새로 만듭니다.<br>번호 ${esc(e.num)} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${e.orient.label || '기본 위치'}${e.italic ? ' · 斜体' : ''}<br><span style="color:#888">TC를 바꿔 다른 자막 사이로 옮기면 번호를 다시 붙입니다. 트랙을 바꾸려면 삭제하고 다시 추가하세요.</span></div>` : '';
   const orientInfo = e.isNew ? '' : e.orient.vertical ? `<b>縦書き</b> ${e.orient.label} (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 아래 「표시 방향」에서 가로·縦右·縦左로 바꿀 수 있습니다.<br>`
     : e.orient.label ? `<b>표시 위치 지정</b> (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 방향을 바꾸지 않으면 저장 시 그대로 유지됩니다.<br>` : '';
@@ -2066,7 +2267,7 @@ function renderEditPanel() {
       <input id="eo" class="field-input" value="${outTC(eff.outFrame)}" ${isDel ? 'disabled' : ''}>
       <div class="tc-hint" id="eo-hint">저장 프레임: ${eff.outFrame} | 表示時間: ${eff.outFrame - eff.inFrame + 1}f</div></div>
     <div class="field-group"><div class="field-label">자막 텍스트</div>
-      <textarea id="et" class="field-input ${ik0 === 'whole' ? 'ital' : ''}" rows="5" ${isDel || isBlank ? 'disabled' : ''}>${isDel || isBlank ? '' : esc(eff.text)}</textarea>
+      <textarea id="et" class="field-input ${ik0 === 'whole' ? 'ital' : ''}" rows="5" ${isDel || isBlank ? 'disabled' : ''} ${needText ? 'placeholder="여기에 대사를 입력하세요 (줄바꿈은 Enter)"' : ''}>${isDel || isBlank ? '' : esc(eff.text)}</textarea>
       <div class="hint" id="ec"></div></div>
     ${isDel || isBlank ? '' : `<div class="field-group"><div class="field-label">표시 방향</div>
       ${state.canOrient === false ? '<div class="hint warnc">이 파일의 Track 테이블에는 iOrientation 열이 없어 방향을 바꿀 수 없습니다.</div>'
@@ -2083,7 +2284,9 @@ function renderEditPanel() {
   const m0 = state.modified[idx];
   window.rb = { idx, base: m0 && m0.rubies ? m0.text : eff.text, list: (m0 && m0.rubies ? m0.rubies : currentRubies(e, eff.text).filter(r => r.ok)).map(r => ({ id: r.id, from: r.from, to: r.to, reading: r.reading })), dirty: !!(m0 && m0.rubies) };
   // working copy of 斜体: kind = what the checkbox shows now; start = state when the panel opened; file = state in the file
-  window.it = { idx, kind: ik0, start: ik0, file: e.isNew ? (e.italic ? 'whole' : 'none') : fileIk };
+  // (an added subtitle whose text is still empty keeps the 斜体 choice made in the add dialog)
+  const ikNew = e.italic ? 'whole' : 'none';
+  window.it = { idx, kind: needText ? ikNew : ik0, start: needText ? ikNew : ik0, file: e.isNew ? ikNew : fileIk };
   // working copy of 표시 방향 (v2.13): 'h' | '右' | '左' | 'v' (vertical, side unknown)
   window.or = { idx, kind: or0, start: or0, file: orientKind(e.orient) };
   acts.innerHTML = !isDel && !isBlank
@@ -2210,8 +2413,8 @@ function applyEdit() {
   if (!ei || !eo || !et) return;
   const a = parseIn(ei.value), b = parseOut(eo.value);
   if (a < 0 || b < 0 || b < a) { notify('타임코드가 잘못되었습니다 (HH:MM:SS:FF)', 'err'); return; }
-  const e = state.entries[idx], text = et.value.replace(/\r\n/g, '\n');
-  if (e.isNew && !text.trim()) { notify('추가한 자막은 비울 수 없습니다. 필요 없으면 「추가 취소」를 누르세요', 'err'); return; }
+  const e = state.entries[idx], text = et.value.replace(/\r\n/g, '\n').replace(/\n+$/, e.isNew ? '' : '$&');
+  if (e.isNew && !text.trim()) { notify('자막 텍스트를 입력한 뒤 「✓ 적용」을 누르세요. 필요 없으면 「추가 취소」를 누르세요', 'err'); et.focus(); return; }
   let rubies;
   if (window.rb && window.rb.idx === idx && rubyRelocated(text).some(r => !r.ok)) { notify('루비 대상 글자가 텍스트에서 사라졌습니다. 「ルビ 편집」에서 ⇄로 다시 지정하거나 ✕로 삭제한 뒤 적용하세요', 'err'); return; }
   if (window.rb && window.rb.idx === idx && window.rb.dirty) {
@@ -2221,6 +2424,8 @@ function applyEdit() {
     const orig = e.rubies.map(r => [r.id, r.from, r.to, r.reading].join()).sort().join('|');
     if (text === e.text && rubies.map(r => [r.id, r.from, r.to, r.reading].join()).sort().join('|') === orig) rubies = undefined;
   }
+  // v2.15: an added subtitle created without text gets its text (and frames) on the entry itself
+  if (e.isNew && !e.text.trim()) { e.text = text; e.inFrame = a; e.outFrame = b; }
   // 斜体: added subtitles carry it on the entry itself; file subtitles get modified.italic only when it differs from the file
   let italic;
   const w = window.it && window.it.idx === idx ? window.it : null;
@@ -2373,7 +2578,7 @@ function collectChanges() {
 function addSpecs() {
   return state.entries.map((e, i) => ({ e, i })).filter(({ e, i }) => e.isNew && !state.deleted.has(i)).map(({ e, i }) => {
     const eff = getEff(i);
-    if (!eff.text.trim()) throw new SDBError(`추가한 자막 番号 ${e.num}의 텍스트가 비어 있습니다.`);
+    if (!eff.text.trim()) throw new SDBError(`추가한 자막 番号 ${e.num}의 텍스트가 비어 있습니다. 표에서 그 자막을 선택해 오른쪽 「자막 텍스트」에 입력하고 「✓ 적용」을 누르거나, 「추가 취소」를 누르세요.`);
     return { iID: e.iID, iTrack: e.track, userNumber: e.num, inFrame: eff.inFrame, outFrame: eff.outFrame, text: eff.text, orient: e.orient.raw | 0, italic: e.italic };
   });
 }
@@ -2454,52 +2659,123 @@ function saveSDB() {
     }]]);
 }
 // ── CAP → SDB ────────────────────────────────────────────────────────────────
+// template picker shared by the CAP and SRT dialogs
+function tplPickerHTML(n) {
+  const haveCur = !!state.rawData && !state.converted;
+  return `<div class="field-label">${n}. 서식 기준 SDB (폰트·화면·프레임 설정을 가져올 파일)</div>
+    ${haveCur ? `<label style="display:block;margin:4px 0"><input type="radio" name="tpl" value="cur" checked> 지금 열려 있는 SDB 사용 — ${esc(state.filename)}</label>` : ''}
+    <label style="display:block;margin:4px 0"><input type="radio" name="tpl" value="file" ${haveCur ? '' : 'checked'}> 다른 SDB 선택</label>
+    <input type="file" id="tpl-file" accept=".sdb" class="field-input" style="margin:4px 0 10px">`;
+}
+async function tplPicked(bg) {
+  const useCur = (bg.querySelector('input[name=tpl]:checked') || {}).value === 'cur';
+  const tplF = bg.querySelector('#tpl-file').files[0];
+  if (!useCur && !tplF) return null;
+  return { bytes: useCur ? new Uint8Array(state.rawData) : new Uint8Array(await tplF.arrayBuffer()), name: useCur ? state.filename : tplF.name };
+}
 function openCapDialog() {
   const bg = document.createElement('div'); bg.className = 'modal-bg';
-  const haveCur = !!state.rawData && !state.converted;
   bg.innerHTML = `<div class="modal"><h3>📥 Lambda CAP → SDB 변환</h3><div class="mbody">
     <div class="field-label">1. 람다 캡 파일 (.cap)</div>
     <input type="file" id="cap-file" accept=".cap,.txt" class="field-input" style="margin-bottom:14px">
-    <div class="field-label">2. 서식 기준 SDB (폰트·화면 설정을 가져올 파일)</div>
-    ${haveCur ? `<label style="display:block;margin:4px 0"><input type="radio" name="tpl" value="cur" checked> 지금 열려 있는 SDB 사용 — ${esc(state.filename)}</label>` : ''}
-    <label style="display:block;margin:4px 0"><input type="radio" name="tpl" value="file" ${haveCur ? '' : 'checked'}> 다른 SDB 선택</label>
-    <input type="file" id="tpl-file" accept=".sdb" class="field-input" style="margin:4px 0 10px">
+    ${tplPickerHTML(2)}
     <p class="hint">기준 SDB의 자막은 모두 비우고 CAP의 자막으로 채웁니다. 같은 작품·같은 프레임레이트의 SDB를 기준으로 쓰면 가장 정확합니다. 원본 파일은 바뀌지 않습니다.</p>
   </div><div class="mfoot"><button class="btn btn-secondary" id="cap-cancel">취소</button><button class="btn btn-success" id="cap-go">변환</button></div></div>`;
   document.body.appendChild(bg);
   bg.querySelector('#cap-cancel').onclick = () => bg.remove();
   bg.querySelector('#cap-go').onclick = async () => {
     const capF = bg.querySelector('#cap-file').files[0];
-    const useCur = (bg.querySelector('input[name=tpl]:checked') || {}).value === 'cur';
-    const tplF = bg.querySelector('#tpl-file').files[0];
     if (!capF) { notify('CAP 파일을 선택하세요', 'err'); return; }
-    if (!useCur && !tplF) { notify('서식 기준 SDB를 선택하세요', 'err'); return; }
     try {
+      const tpl = await tplPicked(bg);
+      if (!tpl) { notify('서식 기준 SDB를 선택하세요', 'err'); return; }
       const capText = new TextDecoder('utf-8').decode(await capF.arrayBuffer());
-      const tpl = useCur ? new Uint8Array(state.rawData) : new Uint8Array(await tplF.arrayBuffer());
-      const res = CapConv.capToSdb(capText, tpl);
-      bg.remove(); showCapResult(capF.name.replace(/\.(cap|txt)$/i, '') + '_fromCAP.sdb', res, useCur ? state.filename : tplF.name);
+      const res = CapConv.capToSdb(capText, tpl.bytes);
+      bg.remove(); showCapResult(capF.name.replace(/\.(cap|txt)$/i, '') + '_fromCAP.sdb', res, tpl.name);
     } catch (err) { console.error(err); notify('변환 실패: ' + err.message, 'err'); }
   };
 }
-function showCapResult(name, res, tplName) {
+function showCapResult(name, res, tplName, o = {}) {
   const NOTE = { '幅広 dash': '＠幅広［―］＠ → ーー', 'ルビ上': 'ルビ上', 'ルビ下': 'ルビ下', 'ルビ右': 'ルビ右', 'ルビ左': 'ルビ左', '傍点': '傍点', '組 (縦中横)': '縦中横', '斜３ inline': '부분 斜体', '<i> 태그 → 斜体': '&lt;i&gt; 태그 → 斜体' };
   const notes = Object.entries(res.notes).map(([k, v]) => `${NOTE[k] || esc(k)} ${v}`).join(' · ');
-  const ok = !res.problems.length;
+  const ok = !res.problems.length, kind = o.kind || 'CAP';
   const html = `<ul>
       <li>자막 ${res.subtitles}개 (트랙 A ${res.tracks.A} · B ${res.tracks.B}), 서식 행 ${res.formats}개</li>
       ${res.trackSwapped ? '<li class="warnc">번호 묶음 두 개 중 화면 문자 쪽이 먼저 나와서, 자막 수가 많은 쪽(대사)을 트랙 A로 바꿔 넣었습니다.</li>' : ''}
-      <li>서식 기준: ${esc(tplName)} · ${res.dropFrame ? '29.97 드롭프레임' : res.fps + '프레임 논드롭'} TC (CAP ${esc(res.frameMode)}) · iBaseFrames ${res.baseFrames}</li>
-      ${notes ? `<li>변환한 태그: ${notes}</li>` : ''}
+      <li>서식 기준: ${esc(tplName)} · ${res.dropFrame ? '29.97 드롭프레임' : res.fps + '프레임 논드롭'} TC ${kind === 'CAP' ? `(CAP ${esc(res.frameMode)})` : ''} · iBaseFrames ${res.baseFrames}</li>
+      ${o.extraTop || ''}
+      ${notes ? `<li>변환한 태그·메모: ${notes}</li>` : ''}
       <li class="${ok ? 'ok' : 'bad'}">${ok ? '구조 검사 통과 (행 수 · 인덱스)' : '구조 검사 실패: ' + esc(res.problems.join('; '))}</li></ul>
     ${res.warnings.length ? `<p class="warnc" style="margin-top:8px">확인 필요 ${res.warnings.length}건</p><ul>${res.warnings.slice(0, 40).map(w => `<li class="warnc">${esc(w)}</li>`).join('')}</ul>` : ''}
-    <p class="hint" style="margin-top:8px">CAP에 없는 정보(자막별 좌표, CANVAS 전용 서식 등)는 만들어지지 않습니다. 「에디터에서 열기」로 내용을 확인한 뒤 저장할 수 있습니다.</p>`;
+    ${o.extraBottom || ''}
+    <p class="hint" style="margin-top:8px">${kind} 파일에 없는 정보(${kind === 'SRT' ? '세로자막·위치, 루비, 縦中横, 傍点' : '자막별 좌표, CANVAS 전용 서식 등'})는 만들어지지 않습니다. 「에디터에서 열기」로 내용을 확인한 뒤 저장할 수 있습니다.</p>`;
   const btns = [['닫기', 'btn-secondary']];
   if (ok) {
-    btns.push(['에디터에서 열기', 'btn-primary', () => loadBuffer(name, res.bytes.slice().buffer, { converted: true })]);
+    btns.push(['에디터에서 열기', 'btn-primary', () => loadBuffer(name, res.bytes.slice().buffer, { converted: true, from: kind })]);
     btns.push(['💾 SDB 다운로드', 'btn-success', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([res.bytes], { type: 'application/octet-stream' })); a.download = name; a.click(); notify('SDB 저장 완료!'); }]);
   }
-  modal(ok ? 'CAP 변환 완료 ✔' : '⚠ CAP 변환 결과에 문제가 있습니다', html, btns);
+  modal(ok ? `${kind} 변환 완료 ✔` : `⚠ ${kind} 변환 결과에 문제가 있습니다`, html, btns);
+}
+
+// ── SRT → SDB (v2.14) ────────────────────────────────────────────────────────
+function openSrtDialog() {
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" style="width:min(600px,94vw)"><h3>📥 SRT → SDB 변환</h3><div class="mbody">
+    <div class="field-label">1. SRT 파일</div>
+    <label style="display:block;margin:4px 0"><input type="radio" name="srt-mode" value="one" checked> SRT 1개 — A·B가 한 파일에 섞여 있거나 대사만 있는 경우</label>
+    <label style="display:block;margin:4px 0 8px"><input type="radio" name="srt-mode" value="two"> SRT 2개 — 트랙 A(대사)와 트랙 B(화면 문자)가 따로 된 파일</label>
+    <div id="srt-one">
+      <input type="file" id="srt-a1" accept=".srt,.txt" class="field-input" style="margin-bottom:6px">
+      <select id="srt-split" class="field-input" style="margin-bottom:4px">
+        <option value="auto">겹치는 자막은 트랙 B로 자동 분리 (추천)</option>
+        <option value="allA">모두 트랙 A로 넣기</option>
+      </select>
+      <p class="hint">자동 분리: 시간이 겹치지 않는 자막을 최대한 많이 A에 두고, 그 자막과 겹치는 나머지를 B로 보냅니다. 2프레임 이하 겹침은 타이밍 오차로 보고 같은 트랙에 둡니다. B로 간 자막 목록은 변환 결과 창에 나옵니다.</p>
+    </div>
+    <div id="srt-two" style="display:none">
+      <div class="field-label" style="margin-top:2px">트랙 A (대사)</div>
+      <input type="file" id="srt-a2" accept=".srt,.txt" class="field-input" style="margin-bottom:6px">
+      <div class="field-label">트랙 B (화면 문자)</div>
+      <input type="file" id="srt-b2" accept=".srt,.txt" class="field-input" style="margin-bottom:4px">
+      <p class="hint">각 파일의 자막은 지정한 트랙에 그대로 들어갑니다. 번호는 파일의 번호를 유지합니다(중복·순서가 어긋나면 1부터 다시 매김).</p>
+    </div>
+    <div style="height:10px"></div>
+    ${tplPickerHTML(2)}
+    <p class="hint">시간은 기준 SDB의 프레임 설정(23.976 / 29.97 DF 등)으로 바꿉니다. 이 에디터의 「SRT 내보내기」로 만든 SRT는 프레임 단위로 똑같이 돌아옵니다. &lt;i&gt; 태그는 斜体로 바뀌고, 위치·세로·루비는 SRT에 없어서 변환 후 에디터에서 지정해야 합니다. 원본 파일은 바뀌지 않습니다.</p>
+  </div><div class="mfoot"><button class="btn btn-secondary" id="srt-cancel">취소</button><button class="btn btn-success" id="srt-go">변환</button></div></div>`;
+  document.body.appendChild(bg);
+  const $ = s => bg.querySelector(s);
+  const mode = () => (bg.querySelector('input[name=srt-mode]:checked') || {}).value;
+  bg.querySelectorAll('input[name=srt-mode]').forEach(r => r.onchange = () => { $('#srt-one').style.display = mode() === 'one' ? '' : 'none'; $('#srt-two').style.display = mode() === 'two' ? '' : 'none'; });
+  $('#srt-cancel').onclick = () => bg.remove();
+  $('#srt-go').onclick = async () => {
+    const two = mode() === 'two';
+    const fa = two ? $('#srt-a2').files[0] : $('#srt-a1').files[0], fb = two ? $('#srt-b2').files[0] : null;
+    if (!fa) { notify(two ? '트랙 A SRT를 선택하세요' : 'SRT 파일을 선택하세요', 'err'); return; }
+    if (two && !fb) { notify('트랙 B SRT를 선택하세요 (B가 없으면 「SRT 1개」를 고르세요)', 'err'); return; }
+    try {
+      const tpl = await tplPicked(bg);
+      if (!tpl) { notify('서식 기준 SDB를 선택하세요', 'err'); return; }
+      const da = SrtConv.decodeSubtitleBytes(await fa.arrayBuffer()), db = fb ? SrtConv.decodeSubtitleBytes(await fb.arrayBuffer()) : null;
+      const res = SrtConv.srtToSdb({ a: da.text, b: db ? db.text : undefined }, tpl.bytes, { split: $('#srt-split').value, fps: getFPS(), encA: da.enc, encB: db && db.enc });
+      bg.remove();
+      let base = fa.name.replace(/\.(srt|txt)$/i, '');
+      if (two) base = base.replace(/[_\- ](A|track ?A)$/i, '');      // "EP01_A.srt" + "EP01_B.srt" → EP01
+      showSrtResult(base + '_fromSRT.sdb', res, tpl.name, fa.name, fb && fb.name);
+    } catch (err) { console.error(err); notify('변환 실패: ' + err.message, 'err'); }
+  };
+}
+function showSrtResult(name, res, tplName, nameA, nameB) {
+  const S = res.srt, lbl = f => SrtConv.frameLabel(f, S.fs).replace(/(\d\d)(\d\d)(\d\d)(\d\d)/, S.fs.df ? '$1:$2:$3;$4' : '$1:$2:$3:$4');
+  const NUM = { keep: 'SRT 번호 유지', renumber: '1부터 다시 매김' };
+  const modeTxt = S.mode === 'files' ? `파일 2개 — A: ${esc(nameA)} (${S.counts.a}개${S.encA !== 'UTF-8' ? ' · ' + S.encA : ''}) · B: ${esc(nameB)} (${S.counts.b}개${S.encB !== 'UTF-8' ? ' · ' + S.encB : ''})`
+    : `${esc(nameA)} (${S.counts.a}개${S.encA !== 'UTF-8' ? ' · ' + S.encA : ''}) · ${S.mode === 'auto' ? `겹치는 자막 자동 분리 → B ${S.moved.length}개` : '모두 트랙 A'}`;
+  const numTxt = [0, 1].filter(t => S.numbering[t]).map(t => `${t ? 'B' : 'A'} ${NUM[S.numbering[t]]}`).join(' · ');
+  const extraTop = `<li>SRT: ${modeTxt}</li><li>시간: ms → ${S.fs.label} 프레임(반올림) · 번호: ${numTxt}</li>`;
+  const moved = S.moved.length ? `<p style="margin-top:8px">트랙 B로 보낸 자막 ${S.moved.length}개 <span class="hint">(새 번호 · SRT 번호 · In)</span></p>
+    <ul>${S.moved.slice(0, 60).map(m => `<li>B${esc(m.num)} · SRT #${esc(m.srtNo ?? '?')} · ${lbl(m.inF)} — ${esc(m.text.length > 40 ? m.text.slice(0, 40) + '…' : m.text)}</li>`).join('')}${S.moved.length > 60 ? `<li>… 외 ${S.moved.length - 60}개 (에디터의 「트랙 B만」 보기)</li>` : ''}</ul>
+    <p class="hint">B로 가면 안 되는 자막이 있으면 「SRT 1개 · 모두 트랙 A」로 다시 변환하거나, A·B를 나눈 SRT 2개로 변환하세요.</p>` : '';
+  showCapResult(name, res, tplName, { kind: 'SRT', extraTop, extraBottom: moved });
 }
 
 function exportSRT() {
@@ -2582,7 +2858,7 @@ function exportXLSX() {
   const fpsLabel = state.dropFrame ? '29.97 DF' : ({ 0: '29.97', 5: '23.976' }[g.iFrameType] || getFPS()) + ' NDF';
   const edits = pendingCount();
   const info = [
-    ['ファイル', state.filename + (state.converted ? '（CAP変換本・未保存）' : '')],
+    ['ファイル', state.filename + (state.converted ? `（${state.convertedFrom}変換本・未保存）` : '')],
     ['出力日時', new Date().toLocaleString('ja-JP')],
     ['未保存の編集', edits ? `${edits}件（編集後の内容で出力）` : 'なし'],
     ['字幕数', `${counts.subs}（トラックA ${counts.A} · B ${counts.B}）${counts.added ? ` · 追加 ${counts.added}` : ''}`],
@@ -2728,7 +3004,7 @@ async function exportBurnin(live, base, S, trackSel, folder, progress) {
   }
   const xml = Burnin.premiereXml(base + '_字幕', clips, { ...tb, W: S.W, H: S.H, folder: folder ? folder.replace(/[\\/]+$/, '') : '' });
   const readme = [
-    `${base} 번인용 자막 (SDB Editor v2.13에서 출력)`, '',
+    `${base} 번인용 자막 (SDB Editor v2.15에서 출력)`, '',
     `자막 ${clips.length}개 · ${S.W}×${S.H} 투명 PNG · ${df ? '29.97 DF' : fps + ' NDF'} · 폰트 ${S.font.split(',')[0]}`, '',
     '프리미어에서 쓰는 법',
     `1. 이 폴더(${base}_burnin)를 ${folder || '원하는 곳'}에 둡니다.`,
@@ -2757,6 +3033,7 @@ document.getElementById('font-chip').onclick = showGlobals;
 document.getElementById('btn-export-srt').onclick = exportSRT;
 document.getElementById('btn-export-xlsx').onclick = exportXLSX;
 document.getElementById('btn-cap').onclick = openCapDialog;
+document.getElementById('btn-srt').onclick = openSrtDialog;
 document.getElementById('btn-burn').onclick = openBurnDialog;
 document.getElementById('btn-add').onclick = openAddDialog;
 document.getElementById('btn-prev').onclick = () => navigate(-1);
@@ -2776,6 +3053,7 @@ document.body.addEventListener('drop', e => {
   e.preventDefault(); document.getElementById('drop-zone')?.classList.remove('drag-over');
   const f = e.dataTransfer.files[0];
   if (!f) return;
+  if (/\.srt$/i.test(f.name)) { notify('SRT는 「📥 SRT → SDB」에서 변환합니다 (서식 기준 SDB가 필요합니다)', 'warn'); openSrtDialog(); return; }
   if (!f.name.toLowerCase().endsWith('.sdb')) { notify('SDB 파일만 지원됩니다', 'err'); return; }
   if (pendingCount() && !confirm('저장하지 않은 변경 사항이 있습니다. 새 파일을 열까요?')) return;
   loadFile(f);
