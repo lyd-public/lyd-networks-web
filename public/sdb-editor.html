@@ -60,6 +60,8 @@ tbody tr.multi-sel.deleted { background: #2a0a1a !important; }
 ruby rt { font-size: 0.55em; color: #f7c948; font-style: normal; }
 td.text-col ruby rt { font-size: 9px; }
 .preview { background: #000; border: 1px solid #1a2744; border-radius: 4px; padding: 14px 10px; margin-bottom: 14px; min-height: 90px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.preview.vr { justify-content: flex-end; align-items: flex-start; }
+.preview.vl { justify-content: flex-start; align-items: flex-start; }
 .preview .pv { color: #fff; font-family: 'FA 丸ゴシックTV-b', 'ＦＡ 丸ゴシックＴＶ―ｂ', 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', 'Meiryo', sans-serif; font-size: 20px; line-height: 1.9; text-align: center; white-space: pre-wrap;
   text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 0 3px #000; }
 .preview .pv.ital { transform: skewX(-12deg); }
@@ -70,6 +72,11 @@ td.text-col ruby rt { font-size: 9px; }
 .it-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .it-row input { width: 15px; height: 15px; accent-color: #e94560; cursor: pointer; }
 .it-row i { color: #f7c948; }
+.or-row { display: flex; gap: 4px; }
+.or-row button { flex: 1; background: #0f3460; border: 1px solid #1a5276; color: #cfd8dc; border-radius: 4px; padding: 6px 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.or-row button:hover { border-color: #e94560; color: #fff; }
+.or-row button.on { background: #6c3483; border-color: #a569bd; color: #fff; font-weight: 600; }
+.or-row button.on.h { background: #1f618d; border-color: #5dade2; }
 .rb-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .rb-row .rb-t { min-width: 64px; max-width: 120px; font-size: 14px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rb-row.bad .rb-t { color: #e94560; text-decoration: line-through; }
@@ -114,6 +121,7 @@ textarea.field-input.ital { font-style: italic; }
 .notif.err { background: #e94560; } .notif.warn { background: #e67e22; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .hint { font-size: 11px; color: #666; margin-top: 3px; }
+.hint.warnc { color: #e67e22; }
 .mod-badge { background: #1abc9c22; color: #1abc9c; font-size: 10px; padding: 1px 6px; border-radius: 3px; }
 .info-box { font-size: 11px; color: #9aa; background: #0f1b2d; border: 1px solid #1a2744; border-radius: 4px; padding: 8px 10px; margin-bottom: 12px; line-height: 1.6; }
 .info-box b { color: #a0c4ff; font-weight: 500; }
@@ -132,7 +140,7 @@ textarea.field-input.ital { font-style: italic; }
 <body>
 
 <div class="header">
-  <h1>⬡ SDB EDITOR</h1><span class="ver">v2.12 · Jet 구조 기반 저장 · DF 지원 · 엑셀 · 번인 · 자막 추가 · 斜体 편집</span>
+  <h1>⬡ SDB EDITOR</h1><span class="ver">v2.13 · Jet 구조 기반 저장 · DF 지원 · 엑셀 · 번인 · 자막 추가 · 斜体·세로 편집</span>
   <span class="header-info" id="file-info">파일을 열어주세요</span>
   <select class="sel" id="fps-select" title="SRT 내보내기용 실제 프레임레이트">
     <option value="23.976">23.976 fps</option>
@@ -816,10 +824,12 @@ class SDB {
   _i32raw(v) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v, true); return b; }
 
   /**
-   * Apply edits. changes: [{iID, delete?:bool, text?:string, inFrame?, outFrame?, rubies?, italic?:'whole'|'none'}]
+   * Apply edits. changes: [{iID, delete?:bool, text?:string, inFrame?, outFrame?, rubies?, italic?:'whole'|'none', orient?:number}]
    * Text uses '\n' or '\r\n'; stored as CRLF (CANVAS convention).
    * italic (v2.12): 'none' removes every 斜体 row of the subtitle (whole or partial);
    * 'whole' leaves exactly one row covering the whole text (an existing row is reused, else one is added).
+   * orient (v2.13): new Track.iOrientation (0 = Globals default/horizontal, 0x02010201 = 縦右, 0x02010101 = 縦左).
+   * Changing it also clears ptPositionX/Y (coordinates set for the old direction), as the add path does.
    * Returns a report.
    */
   applyChanges(changes) {
@@ -841,6 +851,14 @@ class SDB {
       }
       if (ch.inFrame !== undefined) raws.iInFrame = this._i32raw(ch.inFrame);
       if (ch.outFrame !== undefined) raws.iOutFrame = this._i32raw(ch.outFrame);
+      if (ch.orient !== undefined) {
+        if (!t.colByName.iOrientation) throw new SDBError('Track 테이블에 iOrientation 열이 없어 표시 방향을 바꿀 수 없습니다.');
+        if ((dec.vals.iOrientation | 0) !== (ch.orient | 0)) {
+          raws.iOrientation = this._i32raw(ch.orient | 0);
+          for (const k of ['ptPositionX', 'ptPositionY']) if (t.colByName[k] && raws[k]) raws[k] = this._i32raw(0);
+          report.orientChanged = (report.orientChanged || 0) + 1;
+        }
+      }
       const nb = this.encodeRow(t, raws, bools, s.row.bytes);
       if (!eqBytes(nb, s.row.bytes)) { this.updateRow(t, s.row, nb); report.updated++; }
       // Format rows: keep ranges valid, apply explicit ruby / 斜体 edits
@@ -1670,6 +1688,56 @@ function decodeOrientation(v, px, py) {
 }
 const FORMAT_NAMES = { 2: 'ルビ', 8: '斜体', 9: '傍点(추정)', 12: '縦中横(추정)' };
 
+// ── 가로/세로 전환 (v2.13) ────────────────────────────────────────────────────
+// Values written: 縦右 0x02010201 / 縦左 0x02010101 (Silver Bell, CAP pairs), 가로 = 0 (Globals default).
+// Returning to the direction the file had keeps the file's original value (e.g. a 横 title-card position).
+const ORIENT_RAW = { '右': 0x02010201, '左': 0x02010101 };
+const ORIENT_NAME = { h: '가로', '右': '縦右', '左': '縦左', v: '세로(좌우 미확인)' };
+function orientKind(o) { return !o.vertical ? 'h' : o.label === '縦左' ? '左' : o.label === '縦右' ? '右' : 'v'; }
+// orientation shown/exported now (pending edit wins; a changed direction drops coordinates)
+function orientOf(i) {
+  const m = state.modified[i], e = state.entries[i];
+  return m && m.orient !== undefined ? decodeOrientation(m.orient, 0, 0) : e.orient;
+}
+function horizRaw() {
+  const g = state.globals;
+  return g && ((g.iGlobOrientation >>> 0) >>> 24) === 2 ? 0x01020301 : 0;   // Globals vertical (never seen) → explicit 横
+}
+// 縦右 / 縦左 = the value this file already uses for that side (the most common one among its own rows).
+// The standard value is used only when the file has no subtitle on that side.
+function fileOrientValues() {
+  const c = { '右': new Map(), '左': new Map() };
+  for (const e of state.entries) {
+    if (e.isNew) continue;
+    const k = orientKind(e.orient), v = e.orient.raw | 0;
+    if (c[k]) c[k].set(v, (c[k].get(v) || 0) + 1);
+  }
+  const out = {};
+  for (const k of ['右', '左']) {
+    const best = [...c[k].entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+    out[k] = best ? { raw: best[0], n: best[1], kinds: c[k].size, fromFile: true } : { raw: ORIENT_RAW[k], n: 0, kinds: 0, fromFile: false };
+  }
+  return out;
+}
+function sideRaw(kind) { return state.orientVals ? state.orientVals[kind].raw : ORIENT_RAW[kind]; }
+function orientRawFor(e, kind) {
+  if (!e.isNew && orientKind(e.orient) === kind) return e.orient.raw | 0;
+  return kind === 'h' ? horizRaw() : sideRaw(kind);
+}
+const hex8 = v => '0x' + (v >>> 0).toString(16).padStart(8, '0');
+function sideInfo(kind) {
+  const o = state.orientVals && state.orientVals[kind], nm = kind === '右' ? '縦右' : '縦左';
+  if (!o) return '';
+  return o.fromFile ? `이 파일의 ${nm} 값 ${hex8(o.raw)}을 씁니다 (같은 값 ${o.n}건${o.kinds > 1 ? ` · 이 파일에 ${nm} 값이 ${o.kinds}종류 있어 가장 많은 것` : ''}).`
+    : `이 파일에 ${nm} 자막이 없어 표준값 ${hex8(o.raw)}을 씁니다.`;
+}
+// characters that fit in one vertical column (Globals size / margins / kerning)
+function vertCapacity() {
+  const g = state.globals || {}, H = g.iSourceHeight || 1080, mt = g.rcGlobTitleMarginTop ?? 119, mb = g.rcGlobTitleMarginBottom ?? 119;
+  const size = g.iGlobFontSize || 63, k = g.iGlobVertKerning || 0;
+  return Math.max(1, Math.floor((H - mt - mb + k) / (size + k)));
+}
+
 // ── LOAD ────────────────────────────────────────────────────────────────────
 // Format positions count CRLF as 2 chars; the editor works on LF text
 function lfPos(crlfText, pos) { let n = 0; for (let i = 0; i < pos && i < crlfText.length; i++) if (crlfText[i] === '\r' && crlfText[i + 1] === '\n') n++; return pos - n; }
@@ -1734,6 +1802,7 @@ function parseFile(buf) {
   state.dropFrame = !!(state.globals && state.globals.bDropFrame);
   if (state.globals) { const ft = { 0: '29.97', 5: '23.976' }[state.globals.iFrameType]; if (ft) document.getElementById('fps-select').value = ft; }
   { const t = db.tables.find(x => x.colByName.iBaseFrames), r = t && db.liveRows(t)[0]; state.baseFrames = r ? (db.decodeRow(t, r.bytes).vals.iBaseFrames || 0) : 2; }
+  state.canOrient = !!db.track.colByName.iOrientation;
   return db.readSubtitles().map(s => ({
     iID: s.iID, track: s.iTrack, num: s.userNumber || '', inFrame: s.inFrame, outFrame: s.outFrame,
     text: (s.text || '').replace(/\r\n/g, '\n'), comment: s.comment || '',
@@ -1764,6 +1833,7 @@ function loadBuffer(name, buf, opts = {}) {
     state.rawData = buf; state.entries = entries;
     state.modified = {}; state.blanked = new Set(); state.deleted = new Set(); state.selected = -1; state.selectedSet = new Set();
     state.nextId = Math.max(0, ...entries.map(e => e.iID)) + 1;
+    state.orientVals = fileOrientValues();
     if (!entries.length) notify('자막이 0개인 파일입니다', 'warn');
     document.getElementById('file-info').textContent = `${name} | ${entries.length}개 자막${state.converted ? ' (CAP 변환본 · 미저장)' : ''}`;
     ['btn-save', 'btn-export-srt', 'btn-export-xlsx', 'btn-burn', 'btn-prev', 'btn-next', 'btn-sel-all', 'btn-restore-all'].forEach(id => document.getElementById(id).disabled = false);
@@ -1855,7 +1925,7 @@ function openAddDialog() {
   if (!state.entries.length) return;
   const ord = orderedIdx().filter(i => !state.deleted.has(i));
   const sel = state.selected >= 0 && !state.deleted.has(state.selected) ? state.selected : ord[ord.length - 1];
-  const se = state.entries[sel], seEff = getEff(sel);
+  const se = state.entries[sel], seEff = getEff(sel), seOr = orientOf(sel);
   const rate2s = Math.round(getRate() * 2);
   const suggest = track => {
     // In = right after the selected subtitle; Out = just before the next subtitle of that track (max ≈ 2 s)
@@ -1866,7 +1936,7 @@ function openAddDialog() {
     if (next !== null && next - 1 < b) b = next - 1;
     return { a, b: b < a ? a + rate2s - 1 : b };
   };
-  const orientNow = ORIENT_CHOICES.find(o => o[0] && o[0] === se.orient.label) ? se.orient.label : '';
+  const orientNow = ORIENT_CHOICES.find(o => o[0] && o[0] === seOr.label) ? seOr.label : '';
   const s0 = suggest(se.track);
   const bg = document.createElement('div'); bg.className = 'modal-bg';
   bg.innerHTML = `<div class="modal"><h3>＋ 자막 추가 — 기준: 番号 ${esc(se.num)} (${se.track === 1 ? 'B' : 'A'}) 바로 뒤 시간</h3><div class="mbody">
@@ -1893,18 +1963,20 @@ function openAddDialog() {
     const num = decimalNumber(track, a, -1), { p, q } = numsAround(track, a, -1);
     const over = ord.filter(i => state.entries[i].track === track && getEff(i).inFrame <= b && getEff(i).outFrame >= a).map(i => state.entries[i].num);
     box.innerHTML = `새 번호: <b>${esc(num)}</b> (트랙 ${track === 1 ? 'B' : 'A'} · ${p ? esc(String(p)) : '처음'} 과 ${q === Infinity ? '끝' : esc(String(q))} 사이) · 表示時間 ${b - a + 1}f`
-      + (over.length ? `<br><span style="color:#e67e22">⚠ 같은 트랙의 番号 ${over.map(esc).join(', ')}와 시간이 겹칩니다</span>` : '');
+      + (over.length ? `<br><span style="color:#e67e22">⚠ 같은 트랙의 番号 ${over.map(esc).join(', ')}와 시간이 겹칩니다</span>` : '')
+      + ({ '縦右': '<br>' + esc(sideInfo('右')), '縦左': '<br>' + esc(sideInfo('左')) }[$('#ad-orient').value] || '');
     return { track, a, b, num };
   };
   $('#ad-track').onchange = () => { if (!touchedTC) { const s = suggest(+$('#ad-track').value); $('#ad-in').value = inTC(s.a); $('#ad-out').value = outTC(s.b); } info(); };
   $('#ad-in').oninput = $('#ad-out').oninput = () => { touchedTC = true; info(); };
+  $('#ad-orient').onchange = info;
   info();
   $('#ad-cancel').onclick = () => bg.remove();
   $('#ad-go').onclick = () => {
     const r = info(); if (!r) { notify('타임코드를 확인하세요', 'err'); return; }
     const text = $('#ad-text').value.replace(/\r\n/g, '\n').replace(/\n+$/, '');
     if (!text.trim()) { notify('자막 텍스트를 입력하세요', 'err'); return; }
-    const italic = $('#ad-ital').checked, oc = ORIENT_CHOICES.find(o => o[0] === $('#ad-orient').value);
+    const italic = $('#ad-ital').checked, ov = { '縦右': sideRaw('右'), '縦左': sideRaw('左') }[$('#ad-orient').value] || 0, oc = [null, ov];
     const e = { iID: state.nextId++, isNew: true, track: r.track, num: r.num, inFrame: r.a, outFrame: r.b, text, comment: '',
       italic, italics: italic ? [{ from: 0, to: text.length - 1 }] : [], tcys: [], dots: [], ruby: false, rubies: [],
       orient: decodeOrientation(oc[1], 0, 0), posX: 0, posY: 0, fmtKinds: [], formats: italic ? 1 : 0 };
@@ -1925,9 +1997,10 @@ function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').
 function filtered() {
   const s = (state.searchTerm || '').toLowerCase(), vf = state.viewFilter;
   return orderedIdx().map(i => ({ e: state.entries[i], i })).filter(({ e, i }) => {
-    if (vf === 'vert' && !e.orient.vertical) return false;
+    const o = orientOf(i);
+    if (vf === 'vert' && !o.vertical) return false;
     if (vf === 'ital' && !italicsFor(i, getEff(i).text).length) return false;
-    if (vf === 'fmt' && !(e.formats || e.orient.label || e.orient.custom)) return false;
+    if (vf === 'fmt' && !(e.formats || o.label || o.custom)) return false;
     if (vf === 'B' && e.track !== 1) return false;
     if (vf === 'new' && !e.isNew) return false;
     if (!s) return true;
@@ -1939,11 +2012,11 @@ function renderTable() {
   const tbody = document.querySelector('#sub-table tbody'); if (!tbody) return;
   tbody.innerHTML = filtered().map(({ e, i }) => {
     const eff = getEff(i), isDel = state.deleted.has(i), isBlank = state.blanked.has(i), isMod = !!state.modified[i], isSel = state.selectedSet.has(i);
-    const its = isDel || isBlank ? [] : italicsFor(i, eff.text), ik = italKind(its, eff.text);
+    const its = isDel || isBlank ? [] : italicsFor(i, eff.text), ik = italKind(its, eff.text), o = orientOf(i);
     const cls = [state.selected === i ? 'selected' : '', isDel ? 'deleted' : isBlank ? 'blanked' : e.isNew ? 'added' : isMod ? 'modified' : '', isSel ? 'multi-sel' : ''].join(' ');
     const badge = isDel ? '<span class="del-badge">삭제</span>' : isBlank ? '<span class="blank-badge">비움</span>' : e.isNew ? '<span class="add-badge">추가</span>' : isMod ? '<span class="mod-dot"></span>' : '';
-    const fmt = (e.orient.vertical ? `<span class="vert-badge" title="縦書き · 0x${e.orient.raw.toString(16).padStart(8, '0')}">${e.orient.label}</span>` : e.orient.label ? `<span class="pos-badge" title="0x${e.orient.raw.toString(16).padStart(8, '0')}">${e.orient.label}</span>` : '')
-      + (e.orient.custom ? `<span class="pos-badge" title="座標 ${e.posX}, ${e.posY}">座標</span>` : '')
+    const fmt = (o.vertical ? `<span class="vert-badge" title="縦書き · 0x${o.raw.toString(16).padStart(8, '0')}">${o.label}</span>` : o.label ? `<span class="pos-badge" title="0x${o.raw.toString(16).padStart(8, '0')}">${o.label}</span>` : '')
+      + (o.custom ? `<span class="pos-badge" title="座標 ${e.posX}, ${e.posY}">座標</span>` : '')
       + (ik === 'whole' ? '<span class="fmt-badge" title="斜体 (전체)">斜</span>' : ik === 'part' ? '<span class="fmt-badge" title="斜体 (일부 글자)">斜一部</span>' : '') + (e.ruby ? '<span class="fmt-badge" title="ルビ">ルビ</span>' : '')
       + e.fmtKinds.map(k => `<span class="fmt-badge">${FORMAT_NAMES[k].replace('(추정)', '')}</span>`).join('');
     const preview = isDel ? '<em style="color:#555">— 삭제됨 —</em>' : isBlank ? '<em style="color:#666">— 비워짐 —</em>' : fmt + rubyHTML(eff.text, rubiesFor(i, eff.text), ' ↵ ', its);
@@ -1969,20 +2042,22 @@ function renderEditPanel() {
   const eff = getEff(idx), isMod = !!state.modified[idx], isDel = state.deleted.has(idx), isBlank = state.blanked.has(idx);
   const its0 = isDel || isBlank ? [] : italicsFor(idx, eff.text), ik0 = italKind(its0, eff.text);
   const fileIk = italKind(e.italics, e.text);
+  const or0 = orientKind(orientOf(idx));
   head.innerHTML = `番号 ${esc(e.num)} · ${e.track === 0 ? 'A' : 'B'} ` + (isDel ? '<span style="color:#e94560;font-size:11px">🗑 삭제 예정</span>' : isBlank ? '<span style="color:#e67e22;font-size:11px">⬜ 비움 예정</span>' : e.isNew ? '<span class="add-badge">추가</span>' : isMod ? '<span class="mod-badge">수정됨</span>' : '');
   const status = isDel ? (e.isNew ? '<div class="del-status">🗑 추가를 취소했습니다. 저장 파일에 들어가지 않습니다.</div>' : '<div class="del-status">🗑 저장 시 이 자막 행과 서식(이탤릭/루비) 행이 삭제되고 인덱스도 함께 정리됩니다.</div>')
     : isBlank ? '<div class="blank-status">⬜ 저장 시 텍스트만 비우고 타임코드 슬롯은 유지합니다. (서식 행은 삭제)</div>'
-    : e.isNew ? `<div class="add-status">＋ <b>새로 추가한 자막</b> — 「SDB 저장」을 할 때 행을 새로 만듭니다.<br>번호 ${esc(e.num)} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${e.orient.label || '기본 위치'}${e.italic ? ' · 斜体' : ''}<br><span style="color:#888">TC를 바꿔 다른 자막 사이로 옮기면 번호를 다시 붙입니다. 트랙·위치를 바꾸려면 삭제하고 다시 추가하세요.</span></div>` : '';
-  const orientInfo = e.isNew ? '' : e.orient.vertical ? `<b>縦書き</b> ${e.orient.label} (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 방향·위치는 저장 시 그대로 유지됩니다.<br>`
-    : e.orient.label ? `<b>표시 위치 지정</b> (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 저장 시 그대로 유지됩니다.<br>` : '';
+    : e.isNew ? `<div class="add-status">＋ <b>새로 추가한 자막</b> — 「SDB 저장」을 할 때 행을 새로 만듭니다.<br>번호 ${esc(e.num)} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${e.orient.label || '기본 위치'}${e.italic ? ' · 斜体' : ''}<br><span style="color:#888">TC를 바꿔 다른 자막 사이로 옮기면 번호를 다시 붙입니다. 트랙을 바꾸려면 삭제하고 다시 추가하세요.</span></div>` : '';
+  const orientInfo = e.isNew ? '' : e.orient.vertical ? `<b>縦書き</b> ${e.orient.label} (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 아래 「표시 방향」에서 가로·縦右·縦左로 바꿀 수 있습니다.<br>`
+    : e.orient.label ? `<b>표시 위치 지정</b> (값 0x${e.orient.raw.toString(16).padStart(8, '0')}) — 방향을 바꾸지 않으면 저장 시 그대로 유지됩니다.<br>` : '';
   const posInfo = e.orient.custom ? `<b>座標</b> X ${e.posX}, Y ${e.posY}<br>` : '';
   const kindInfo = e.fmtKinds.length ? `<b>${e.fmtKinds.map(k => FORMAT_NAMES[k]).join(', ')}</b> 포함 — 텍스트를 바꾸면 해당 글자 위치를 확인하세요.<br>` : '';
   const italInfo = fileIk === 'whole' ? '<b>斜体</b> 적용 행 — 텍스트 길이가 바뀌면 이탤릭 범위를 자동으로 맞춥니다.<br>'
     : fileIk === 'part' ? '<b>斜体 (일부 글자)</b> — 텍스트를 고치면 같은 글자를 찾아 범위를 옮깁니다.<br>' : '';
   const fmtInfo = !e.isNew && (italInfo || e.ruby || e.comment || orientInfo || posInfo || kindInfo) ? `<div class="info-box">${orientInfo}${posInfo}${kindInfo}${italInfo}${e.ruby ? '<b>ルビ</b> 포함 — 텍스트를 고치면 같은 글자를 찾아 루비 위치를 자동으로 옮깁니다. 아래 「ルビ 편집」에서 읽는 법·대상을 바꾸거나 삭제할 수 있습니다.<br>' : ''}${e.comment ? '<b>コメント</b> ' + esc(e.comment).replace(/\n/g, '<br>') : ''}</div>` : '';
+  const orBtns = [['h', '가로'], ['右', '縦右 (세로·오른쪽)'], ['左', '縦左 (세로·왼쪽)']];
   body.innerHTML = `${status}${fmtInfo}
     <div class="field-label">미리보기</div>
-    <div class="preview"><div class="pv ${ik0 === 'whole' ? 'ital' : ''} ${e.orient.vertical ? 'vert' : ''}" id="pv"></div></div>
+    <div class="preview" id="pv-box"><div class="pv" id="pv"></div></div>
     ${e.rubies.length ? '<div class="ruby-list" id="ruby-list"></div>' : ''}
     <div class="field-group"><div class="field-label">In Timecode</div>
       <input id="ei" class="field-input" value="${inTC(eff.inFrame)}" ${isDel ? 'disabled' : ''}>
@@ -1993,7 +2068,11 @@ function renderEditPanel() {
     <div class="field-group"><div class="field-label">자막 텍스트</div>
       <textarea id="et" class="field-input ${ik0 === 'whole' ? 'ital' : ''}" rows="5" ${isDel || isBlank ? 'disabled' : ''}>${isDel || isBlank ? '' : esc(eff.text)}</textarea>
       <div class="hint" id="ec"></div></div>
-    ${isDel || isBlank ? '' : `<div class="field-group"><div class="field-label">斜体</div>
+    ${isDel || isBlank ? '' : `<div class="field-group"><div class="field-label">표시 방향</div>
+      ${state.canOrient === false ? '<div class="hint warnc">이 파일의 Track 테이블에는 iOrientation 열이 없어 방향을 바꿀 수 없습니다.</div>'
+        : `<div class="or-row" id="or-row">${orBtns.map(([k, l]) => `<button type="button" data-k="${k}" class="${k === 'h' ? 'h' : ''}">${l}</button>`).join('')}</div>`}
+      <div class="hint" id="or-hint"></div></div>
+    <div class="field-group"><div class="field-label">斜体</div>
       <label class="it-row"><input type="checkbox" id="it-chk"><span id="it-lbl"></span></label>
       <div class="hint" id="it-hint"></div></div>
     <div class="field-group"><div class="field-label">ルビ 편집</div>
@@ -2005,10 +2084,12 @@ function renderEditPanel() {
   window.rb = { idx, base: m0 && m0.rubies ? m0.text : eff.text, list: (m0 && m0.rubies ? m0.rubies : currentRubies(e, eff.text).filter(r => r.ok)).map(r => ({ id: r.id, from: r.from, to: r.to, reading: r.reading })), dirty: !!(m0 && m0.rubies) };
   // working copy of 斜体: kind = what the checkbox shows now; start = state when the panel opened; file = state in the file
   window.it = { idx, kind: ik0, start: ik0, file: e.isNew ? (e.italic ? 'whole' : 'none') : fileIk };
+  // working copy of 표시 방향 (v2.13): 'h' | '右' | '左' | 'v' (vertical, side unknown)
+  window.or = { idx, kind: or0, start: or0, file: orientKind(e.orient) };
   acts.innerHTML = !isDel && !isBlank
     ? `<button class="btn btn-primary" onclick="applyEdit()">✓ 적용</button>${isMod ? '<button class="btn btn-secondary" onclick="revertEdit()">↩ 원복</button>' : ''}${e.isNew ? '' : '<button class="btn btn-warn" onclick="blankEntry()">⬜ 비우기</button>'}<button class="btn btn-danger" onclick="deleteEntry()">🗑 ${e.isNew ? '추가 취소' : '삭제'}</button>`
     : `<button class="btn btn-secondary" onclick="restoreEntry()">↩ 복원</button>${isBlank ? '<button class="btn btn-danger" onclick="deleteEntry()">🗑 완전삭제로 변경</button>' : ''}`;
-  const ei = document.getElementById('ei'), eo = document.getElementById('eo'), et = document.getElementById('et'), chk = document.getElementById('it-chk');
+  const ei = document.getElementById('ei'), eo = document.getElementById('eo'), et = document.getElementById('et'), chk = document.getElementById('it-chk'), orRow = document.getElementById('or-row');
   const hints = () => {
     const a = parseIn(ei.value), b = parseOut(eo.value);
     const ih = document.getElementById('ei-hint'), oh = document.getElementById('eo-hint');
@@ -2021,8 +2102,10 @@ function renderEditPanel() {
   const itSpans = t => { const k = window.it.kind; if (!t) return []; return k === 'whole' ? [{ from: 0, to: t.length - 1 }] : k === 'none' ? [] : spansNow(e, t, e.italics); };
   const drawPv = () => {
     const t = curText(), rs = rubyRelocated(t), its = itSpans(t), whole = italKind(its, t) === 'whole';
-    const el = document.getElementById('pv');
-    el.className = 'pv' + (whole ? ' ital' : '') + (e.orient.vertical ? ' vert' : '');
+    const k = window.or.kind, vert = k !== 'h';
+    const el = document.getElementById('pv'), box = document.getElementById('pv-box');
+    el.className = 'pv' + (whole ? ' ital' : '') + (vert ? ' vert' : '');
+    box.className = 'preview' + (k === '右' ? ' vr' : k === '左' ? ' vl' : '');
     el.innerHTML = t ? rubyHTML(t, rs, '\n', whole ? [] : its) : '<span style="color:#555;text-shadow:none">(빈 자막)</span>';
     et.classList.toggle('ital', whole);
   };
@@ -2036,6 +2119,26 @@ function renderEditPanel() {
       : w.kind !== w.start ? '「✓ 적용」을 눌러야 반영됩니다.'
       : w.kind !== w.file ? `원래 파일: ${ITAL_NAME[w.file]} · 되돌리려면 「↩ 원복」` : '';
   };
+  const orUI = () => {
+    const h = document.getElementById('or-hint'); if (!h) return;
+    const w = window.or, t = curText();
+    if (orRow) orRow.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === w.kind));
+    const msg = [];
+    if (w.kind === 'v') msg.push(`지금 값 0x${e.orient.raw.toString(16).padStart(8, '0')} (세로 · 좌우 위치 미확인). 버튼을 누르면 표준값으로 바뀝니다.`);
+    if ((w.kind === '右' || w.kind === '左') && (e.isNew || w.kind !== w.file)) msg.push(sideInfo(w.kind));
+    if (w.kind !== w.start) msg.push('「✓ 적용」을 눌러야 반영됩니다.');
+    else if (w.kind !== w.file) msg.push(`원래 파일: ${ORIENT_NAME[w.file]} · 되돌리려면 「↩ 원복」`);
+    if (w.kind !== w.file && e.orient.custom) msg.push(`원래 있던 座標 지정(X ${e.posX}, Y ${e.posY})은 저장 시 지워집니다.`);
+    if (w.kind !== w.file && w.file === 'h' && e.orient.label) msg.push(`원래 가로 위치값 0x${e.orient.raw.toString(16).padStart(8, '0')}은 「가로」로 되돌리면 그대로 복원됩니다.`);
+    let warn = '';
+    if (w.kind !== 'h' && t) {
+      const cap = vertCapacity(), lines = t.split('\n'), long = lines.map((l, k) => [k + 1, l.length]).filter(([, n]) => n > cap);
+      if (long.length) warn = `⚠ 세로 한 줄은 약 ${cap}자까지 들어갑니다 — ${long.map(([k, n]) => `${k}줄 ${n}자`).join(', ')}. 줄을 나누세요.`;
+      if (lines.length > 2) warn += (warn ? ' ' : '⚠ ') + `${lines.length}줄 세로자막은 화면 문자를 다시 가릴 수 있습니다.`;
+    }
+    h.className = 'hint' + (warn ? ' warnc' : '');
+    h.textContent = [warn, ...msg].filter(Boolean).join(' ');
+  };
   const pv = () => {
     const t = curText(), rs = rubyRelocated(t);
     renderRubyEditor(t, rs);
@@ -2045,7 +2148,8 @@ function renderEditPanel() {
   };
   window.rubyRefresh = pv; window.pvRefresh = drawPv;
   if (chk) chk.onchange = () => { window.it.kind = chk.checked ? 'whole' : 'none'; itUI(); drawPv(); };
-  ei.addEventListener('input', hints); eo.addEventListener('input', hints); et.addEventListener('input', () => { count(); pv(); itUI(); }); count(); pv(); itUI();
+  if (orRow) orRow.onclick = ev => { const b = ev.target.closest('button[data-k]'); if (!b) return; window.or.kind = b.dataset.k; orUI(); drawPv(); };
+  ei.addEventListener('input', hints); eo.addEventListener('input', hints); et.addEventListener('input', () => { count(); pv(); itUI(); orUI(); }); count(); pv(); itUI(); orUI();
 }
 
 // ── EDIT ACTIONS ─────────────────────────────────────────────────────────────
@@ -2124,8 +2228,15 @@ function applyEdit() {
     if (e.isNew) { e.italic = w.kind === 'whole'; e.italics = e.italic ? [{ from: 0, to: e.text.length - 1 }] : []; e.formats = (e.italic ? 1 : 0) + e.rubies.length; }
     else if (w.kind !== w.file) italic = w.kind;
   }
-  if (a === e.inFrame && b === e.outFrame && text === e.text && !rubies && !italic) delete state.modified[idx];
-  else state.modified[idx] = { inFrame: a, outFrame: b, text, ...(rubies ? { rubies } : {}), ...(italic ? { italic } : {}) };
+  // 표시 방향 (v2.13): same rule — added subtitles change e.orient; file subtitles get modified.orient (raw value)
+  let orient;
+  const wo = window.or && window.or.idx === idx ? window.or : null;
+  if (wo && wo.kind !== 'v') {
+    if (e.isNew) { if (wo.kind !== orientKind(e.orient)) e.orient = decodeOrientation(orientRawFor(e, wo.kind), 0, 0); }
+    else if (wo.kind !== wo.file) orient = orientRawFor(e, wo.kind);
+  }
+  if (a === e.inFrame && b === e.outFrame && text === e.text && !rubies && !italic && orient === undefined) delete state.modified[idx];
+  else state.modified[idx] = { inFrame: a, outFrame: b, text, ...(rubies ? { rubies } : {}), ...(italic ? { italic } : {}), ...(orient !== undefined ? { orient } : {}) };
   let msg = '적용!';
   if (e.isNew && !numFits(idx)) { const old = e.num; e.num = decimalNumber(e.track, orderKey(idx), idx); msg = `적용! 위치가 바뀌어 번호를 ${old} → ${e.num}로 바꿨습니다`; }
   renderTable(); renderEditPanel(); scrollToSel(); notify(msg);
@@ -2177,7 +2288,7 @@ function updateStats() {
   document.getElementById('stat-blank').textContent = bc;
   document.getElementById('stat-del').textContent = dc;
   document.getElementById('stat-ital').textContent = state.entries.filter((e, i) => !state.deleted.has(i) && !state.blanked.has(i) && italicsFor(i, getEff(i).text).length).length;
-  document.getElementById('stat-vert').textContent = state.entries.filter(e => e.orient.vertical).length;
+  document.getElementById('stat-vert').textContent = state.entries.filter((e, i) => !state.deleted.has(i) && orientOf(i).vertical).length;
   document.getElementById('stat-ruby').textContent = state.entries.reduce((n, e) => n + e.rubies.length, 0);
   const g = state.globals; document.getElementById('stat-font').textContent = g ? `${g.strGlobFontName} · ${g.iGlobFontSize}` : '-';
   const sc = state.selectedSet.size;
@@ -2255,7 +2366,7 @@ function collectChanges() {
     }
     if (state.deleted.has(i)) ch.push({ iID: e.iID, delete: true });
     else if (state.blanked.has(i)) ch.push({ iID: e.iID, text: '' });
-    else if (state.modified[i]) { const m = state.modified[i]; ch.push({ iID: e.iID, text: m.text, inFrame: m.inFrame, outFrame: m.outFrame, ...(m.rubies ? { rubies: m.rubies } : {}), ...(m.italic ? { italic: m.italic } : {}) }); }
+    else if (state.modified[i]) { const m = state.modified[i]; ch.push({ iID: e.iID, text: m.text, inFrame: m.inFrame, outFrame: m.outFrame, ...(m.rubies ? { rubies: m.rubies } : {}), ...(m.italic ? { italic: m.italic } : {}), ...(m.orient !== undefined ? { orient: m.orient } : {}) }); }
   });
   return ch;
 }
@@ -2293,6 +2404,13 @@ function buildAndVerify() {
         if (e.italic ? !(it.length === 1 && it[0].vals.iFrom === 0 && it[0].vals.iTo === g.text.length - 1) : it.length) problems.push(`番号 ${e.num}: 斜体 불일치`);
       }
       const m = state.modified[i];
+      if (!e.isNew && !(m && m.orient !== undefined)) {
+        // untouched direction must survive byte-for-byte (value and coordinates)
+        if ((g.vals.iOrientation | 0) !== (e.orient.raw | 0) || (g.vals.ptPositionX || 0) !== (e.posX || 0) || (g.vals.ptPositionY || 0) !== (e.posY || 0)) problems.push(`番号 ${e.num}: 표시 방향이 바뀜`);
+      }
+      if (m && m.orient !== undefined) {
+        if ((g.vals.iOrientation | 0) !== (m.orient | 0) || (g.vals.ptPositionX || 0) !== 0 || (g.vals.ptPositionY || 0) !== 0) problems.push(`番号 ${e.num}: 표시 방향 불일치`);
+      }
       if (m && m.italic && !state.blanked.has(i)) {
         const it = g.formats.filter(f => f.vals.iFormat === 8 && f.vals.iParam === 1);
         if (m.italic === 'none' ? it.length : !(it.length === 1 && it[0].vals.iFrom === 0 && it[0].vals.iTo === g.text.length - 1)) problems.push(`番号 ${e.num}: 斜体 불일치`);
@@ -2319,7 +2437,7 @@ function saveSDB() {
   const { out, report, problems, changes, specs } = res;
   const fname = state.converted ? state.filename : state.filename.replace(/\.sdb$/i, '') + '_edited.sdb';
   const lines = [
-    `<li>추가 ${report.added}행${report.added ? ` (番号 ${specs.map(s => (s.iTrack ? 'B' : 'A') + s.userNumber).join(', ')})` : ''} · 수정 ${report.updated}행 · 삭제 ${report.deleted}행</li>`,
+    `<li>추가 ${report.added}행${report.added ? ` (番号 ${specs.map(s => (s.iTrack ? 'B' : 'A') + s.userNumber).join(', ')})` : ''} · 수정 ${report.updated}행 · 삭제 ${report.deleted}행${report.orientChanged ? ` · 표시 방향 변경 ${report.orientChanged}행` : ''}</li>`,
     `<li>서식(이탤릭/루비) 범위 조정 ${report.formatsAdjusted}건 · 서식 행 삭제 ${report.formatsDeleted}건${report.addedFormats ? ` · 斜体 추가 ${report.addedFormats}` : ''}${report.italicOn || report.italicOff ? ` · 斜体 켬 ${report.italicOn || 0} / 끔 ${report.italicOff || 0}` : ''}${report.rubiesAdded || report.rubiesRemoved ? ` · 루비 추가 ${report.rubiesAdded || 0} / 삭제 ${report.rubiesRemoved || 0}` : ''}</li>`,
     `<li>파일 크기 ${(state.rawData.byteLength / 1024).toFixed(0)} KB → ${(out.length / 1024).toFixed(0)} KB (4096바이트 페이지 단위 ${out.length % 4096 === 0 ? '✔' : '✘'})</li>`
   ];
@@ -2329,7 +2447,7 @@ function saveSDB() {
     return;
   }
   if (!changes.length && !specs.length && !state.converted) { notify('변경 사항이 없습니다', 'warn'); return; }
-  modal('저장 전 검증 통과 ✔', `<ul>${lines.join('')}<li class="ok">행 수 · 인덱스 3종 · 모든 자막 값${specs.length ? ' · 추가 자막 번호/트랙/斜体' : ''}${changes.some(c => c.italic) ? ' · 斜体 변경' : ''} 재확인 완료</li></ul>${warn}<p style="margin-top:8px">파일명: <b>${esc(fname)}</b></p>`,
+  modal('저장 전 검증 통과 ✔', `<ul>${lines.join('')}<li class="ok">행 수 · 인덱스 3종 · 모든 자막 값${specs.length ? ' · 추가 자막 번호/트랙/斜体' : ''}${changes.some(c => c.italic) ? ' · 斜体 변경' : ''}${changes.some(c => c.orient !== undefined) ? ' · 표시 방향 변경' : ''} 재확인 완료</li></ul>${warn}<p style="margin-top:8px">파일명: <b>${esc(fname)}</b></p>`,
     [['취소', 'btn-secondary'], ['💾 다운로드', 'btn-success', () => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], { type: 'application/octet-stream' }));
       a.download = fname; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); notify('SDB 저장 완료!');
@@ -2420,17 +2538,18 @@ function buildXlsxRows() {
     const whole = italics.some(r => r.from === 0 && r.to === text.length - 1);
     const rubies = text ? rubiesFor(i, text).filter(r => r.ok) : [];
     const tcys = spansNow(e, text, e.tcys), dots = spansNow(e, text, e.dots);
-    const vert = e.orient.vertical;
+    const o = orientOf(i), vert = o.vertical;
     // ruby side: 縦書き → 右, 2-line subtitle lower line → 下 (LYD convention), otherwise 上
     const rubyPos = r => vert ? '右' : (nl >= 0 && r.from > nl ? '下' : '上');
     const piece = r => text.slice(r.from, r.to + 1).replace(/\n/g, '↵');
     const italCell = whole ? '全体' : italics.length ? '一部：' + italics.map(piece).join(' / ') : '';
     const rubyCell = rubies.map(r => `${rubyPos(r)}　${piece(r)}（${r.reading}）`).join('\n');
-    const posCell = vert ? e.orient.label : e.orient.label ? `横・位置指定 (0x${e.orient.raw.toString(16).padStart(8, '0')})` : '';
-    const posFull = posCell + (e.orient.custom ? (posCell ? '\n' : '') + `座標 ${e.posX}, ${e.posY}` : '');
+    const posCell = vert ? o.label : o.label ? `横・位置指定 (0x${o.raw.toString(16).padStart(8, '0')})` : '';
+    const posFull = posCell + (o.custom ? (posCell ? '\n' : '') + `座標 ${e.posX}, ${e.posY}` : '');
     const other = [...tcys.map(r => '縦中横：' + piece(r)), ...dots.map(r => '傍点：' + piece(r))].join('\n');
     const checks = [];
     if (e.isNew) checks.push('追加');
+    if (!e.isNew && state.modified[i] && state.modified[i].orient !== undefined) checks.push('方向変更');
     if (/<\/?[a-zA-Z][^>]*>/.test(text)) checks.push('HTMLタグ');
     if (/[?!]/.test(text)) checks.push('半角？！');
     if (lines.length > 2) checks.push('3行以上');
@@ -2451,7 +2570,7 @@ function buildXlsxRows() {
     });
     counts.subs++; counts[e.track === 1 ? 'B' : 'A']++; if (e.isNew) counts.added++;
     if (whole) counts.ital++; else if (italics.length) counts.italPart++;
-    counts.ruby += rubies.length; if (vert) counts.vert++; else if (e.orient.label || e.orient.custom) counts.pos++;
+    counts.ruby += rubies.length; if (vert) counts.vert++; else if (o.label || o.custom) counts.pos++;
     if (checks.length) counts.warn++;
   });
   return { rows, counts, ncols: head.length };
@@ -2481,7 +2600,7 @@ function exportXLSX() {
     ['トラック', 'A = 本編字幕、B = 画面文字・メッセージなど（Bは黄色で表示）'],
     ['表示位置', '空欄 = 標準（横書き・下）。縦右 / 縦左 = 縦書き（行を紫で表示）'],
     ['番号', '小数の番号（例：85.1）= 追加した字幕。既存の番号は変わりません'],
-    ['確認', '追加 / HTMLタグ / 半角？！ / 3行以上 / 空の字幕 / 同じトラックで時間重複'],
+    ['確認', '追加 / 方向変更 / HTMLタグ / 半角？！ / 3行以上 / 空の字幕 / 同じトラックで時間重複'],
   ];
   const bytes = Xlsx.buildXlsx([
     { name: '字幕', cols: [7, 8, 13, 13, 7, 42, 9, 14, 24, 11, 14, 32, 12], rows, freeze: 1, filter: true },
@@ -2500,14 +2619,14 @@ const store = { get(k, d) { try { const v = localStorage.getItem('sdbBurn.' + k)
 // one subtitle in burn-in form (current edits applied)
 function burnSub(i) {
   const e = state.entries[i], eff = getEff(i), text = state.blanked.has(i) ? '' : eff.text;
-  const nl = text.indexOf('\n'), vert = e.orient.vertical;
-  const raw = e.orient.raw >>> 0, warn = [];
+  const o = orientOf(i), nl = text.indexOf('\n'), vert = o.vertical;
+  const raw = o.raw >>> 0, warn = [];
   let align = (state.globals && ((state.globals.iGlobOrientation >>> 0) & 0xFF) === 4) ? 'center' : 'start';
-  if (!vert && e.orient.label) { if ((raw & 0xFF) === 4) align = 'center'; if (((raw >> 16) & 0xFF) !== 2) warn.push('가로 위치 지정값 0x' + raw.toString(16) + ' → 기본 위치(하단)로 그림'); }
+  if (!vert && o.label) { if ((raw & 0xFF) === 4) align = 'center'; if (((raw >> 16) & 0xFF) !== 2) warn.push('가로 위치 지정값 0x' + raw.toString(16) + ' → 기본 위치(하단)로 그림'); }
   if (vert && ![1, 2].includes((raw >> 8) & 0xFF)) warn.push('세로 위치값 0x' + raw.toString(16) + ' → 縦右로 그림');
-  if (e.orient.custom) warn.push(`좌표 지정(${e.posX}, ${e.posY})은 반영하지 않음`);
+  if (o.custom) warn.push(`좌표 지정(${e.posX}, ${e.posY})은 반영하지 않음`);
   return {
-    text, vertical: vert, side: e.orient.label === '縦左' ? '左' : '右', align,
+    text, vertical: vert, side: o.label === '縦左' ? '左' : '右', align,
     italics: italicsFor(i, text), tcys: spansNow(e, text, e.tcys), dots: spansNow(e, text, e.dots),
     rubies: text ? rubiesFor(i, text).filter(r => r.ok).map(r => ({ from: r.from, to: r.to, reading: r.reading, pos: vert ? '右' : (nl >= 0 && r.from > nl ? '下' : '上') })) : [],
     warn,
@@ -2546,7 +2665,7 @@ function openBurnDialog() {
   document.body.appendChild(bg);
   const $ = s => bg.querySelector(s), cv = $('#bn-cv');
   let fontFamily = null, pos = Math.max(0, live.indexOf(state.selected));
-  const fmtIdx = live.filter(i => { const e = state.entries[i]; return e.orient.vertical || e.rubies.length || italicsFor(i, getEff(i).text).length || e.tcys.length || e.dots.length; });
+  const fmtIdx = live.filter(i => { const e = state.entries[i]; return orientOf(i).vertical || e.rubies.length || italicsFor(i, getEff(i).text).length || e.tcys.length || e.dots.length; });
   if (state.selected < 0 && fmtIdx.length) pos = live.indexOf(fmtIdx[0]);
   const settings = () => Burnin.settingsFrom(state.globals, { font: `${fontFamily || `"${$('#bn-font').value.trim()}"`}, "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sans-serif`, scale: +$('#bn-scale').value || 100, italicDeg: +$('#bn-ital').value || 0, vertQuote: $('#bn-vq').value });
   const fontStatus = () => {
@@ -2559,7 +2678,7 @@ function openBurnDialog() {
   const draw = () => {
     const i = live[pos], e = state.entries[i], s = burnSub(i);
     Burnin.render(cv, s, settings());
-    $('#bn-num').textContent = `番号 ${e.num} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${inTC(getEff(i).inFrame)}${s.vertical ? ' · ' + e.orient.label : ''}${s.rubies.length ? ' · ルビ ' + s.rubies.map(r => r.pos).join('') : ''}${s.italics.length ? ' · 斜体' : ''}`;
+    $('#bn-num').textContent = `番号 ${e.num} · 트랙 ${e.track === 1 ? 'B' : 'A'} · ${inTC(getEff(i).inFrame)}${s.vertical ? ' · ' + orientOf(i).label : ''}${s.rubies.length ? ' · ルビ ' + s.rubies.map(r => r.pos).join('') : ''}${s.italics.length ? ' · 斜体' : ''}`;
     $('#bn-warn').textContent = s.warn.join(' / ');
   };
   const refresh = () => { fontStatus(); draw(); };
@@ -2609,7 +2728,7 @@ async function exportBurnin(live, base, S, trackSel, folder, progress) {
   }
   const xml = Burnin.premiereXml(base + '_字幕', clips, { ...tb, W: S.W, H: S.H, folder: folder ? folder.replace(/[\\/]+$/, '') : '' });
   const readme = [
-    `${base} 번인용 자막 (SDB Editor v2.12에서 출력)`, '',
+    `${base} 번인용 자막 (SDB Editor v2.13에서 출력)`, '',
     `자막 ${clips.length}개 · ${S.W}×${S.H} 투명 PNG · ${df ? '29.97 DF' : fps + ' NDF'} · 폰트 ${S.font.split(',')[0]}`, '',
     '프리미어에서 쓰는 법',
     `1. 이 폴더(${base}_burnin)를 ${folder || '원하는 곳'}에 둡니다.`,
